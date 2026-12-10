@@ -102,14 +102,14 @@ const CONVERSATION_SELECT_SQL = `
     ON cm_partner.conversation_id = c.id AND cm_partner.user_id != ? AND c.is_group = 0
   LEFT JOIN users partner
     ON partner.id = cm_partner.user_id
+  LEFT JOIN (
+    SELECT m2.conversation_id, MAX(m2.id) AS last_msg_id
+    FROM messages m2
+    GROUP BY m2.conversation_id
+  ) lm_ref
+    ON lm_ref.conversation_id = c.id
   LEFT JOIN messages lm
-    ON lm.id = (
-      SELECT m2.id
-      FROM messages m2
-      WHERE m2.conversation_id = c.id
-      ORDER BY m2.created_at DESC, m2.id DESC
-      LIMIT 1
-    )
+    ON lm.id = lm_ref.last_msg_id
   LEFT JOIN users lm_sender
     ON lm_sender.id = lm.sender_id
 `;
