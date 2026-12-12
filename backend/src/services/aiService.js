@@ -55,25 +55,45 @@ async function callGemini(historyMessages) {
     parts: [{ text: m.content }],
   }));
 
-  const res = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${encodeURIComponent(env.geminiApiKey)}`,
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        systemInstruction: { parts: [{ text: SYSTEM_PROMPT }] },
-        contents,
-        generationConfig: { maxOutputTokens: 700, temperature: 0.7 },
-      }),
+  const models = ['gemini-flash-latest', 'gemini-flash-lite-latest'];
+  let lastError = null;
+
+  for (const model of models) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 20000);
+    try {
+      const res = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-goog-api-key': env.geminiApiKey,
+          },
+          body: JSON.stringify({
+            systemInstruction: { parts: [{ text: SYSTEM_PROMPT }] },
+            contents,
+            generationConfig: { maxOutputTokens: 700, temperature: 0.7 },
+          }),
+          signal: controller.signal,
+        }
+      );
+      if (!res.ok) {
+        const errBody = await res.text().catch(() => '');
+        throw new Error(`Gemini ${model} HTTP ${res.status}: ${errBody.slice(0, 150)}`);
+      }
+      const data = await res.json();
+      const text = data?.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
+      if (!text) throw new Error(`Empty Gemini ${model} response`);
+      return text;
+    } catch (err) {
+      lastError = err;
+    } finally {
+      clearTimeout(timer);
     }
-  );
-  if (!res.ok) {
-    throw new Error(`Gemini API HTTP ${res.status}`);
   }
-  const data = await res.json();
-  const text = data?.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
-  if (!text) throw new Error('Empty Gemini response');
-  return text;
+
+  throw lastError || new Error('Gemini API request failed');
 }
 
 async function callOpenAiCompatible(endpoint, headers, model, historyMessages) {
