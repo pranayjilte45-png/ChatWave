@@ -262,7 +262,7 @@ export default function ChatLayout() {
       const convId = Number(conversationId);
       setAiErrorByConv((prev) => ({
         ...prev,
-        [convId]: message || 'ChatWave AI could not reply right now.',
+        [convId]: message || "Pranay's AI could not reply right now.",
       }));
     };
 

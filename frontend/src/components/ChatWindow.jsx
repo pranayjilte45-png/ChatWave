@@ -78,7 +78,7 @@ export default function ChatWindow({
             Welcome to ChatWave
           </h2>
           <p className="text-sm text-[#6b4d46] dark:text-[#d5beb6] leading-relaxed mb-6">
-            Send and receive 1-to-1, group, GIF, or AI messages in real time. Select a conversation or start chatting with ChatWave AI.
+            Send and receive 1-to-1, group, GIF, or AI messages in real time. Select a conversation or start chatting with Pranay&apos;s AI.
           </p>
 
           <button
@@ -87,7 +87,7 @@ export default function ChatWindow({
             className="mb-6 px-5 py-2.5 rounded-2xl bg-gradient-to-r from-[#0ea5e9] via-[#6366f1] to-[#E85D04] text-white text-sm font-extrabold inline-flex items-center gap-2 shadow-[0_8px_20px_rgba(56,189,248,0.35),inset_0_1px_0_rgba(255,255,255,0.45)] hover:brightness-110 transition cursor-pointer"
           >
             <Bot className="w-4 h-4" />
-            <span>Talk with ChatWave AI</span>
+            <span>Talk with Pranay&apos;s AI</span>
             <Sparkles className="w-4 h-4" />
           </button>
 
@@ -360,7 +360,7 @@ export default function ChatWindow({
               <div className="flex justify-start">
                 <div className="bubble-3d-other px-4 py-2.5 rounded-2xl rounded-tl-none inline-flex items-center gap-2 text-xs font-bold text-[#03071E] dark:text-[#FFBA08]">
                   <Bot className="w-4 h-4 text-sky-500 animate-bounce" />
-                  <span>ChatWave AI is typing...</span>
+                  <span>Pranay&apos;s AI is typing...</span>
                 </div>
               </div>
             )}
@@ -421,7 +421,7 @@ export default function ChatWindow({
           onKeyDown={handleKeyDown}
           placeholder={
             isAi
-              ? 'Ask ChatWave AI anything...'
+              ? "Ask Pranay's AI anything..."
               : isGroup
                 ? `Message ${headerTitle}...`
                 : 'Type a message...'

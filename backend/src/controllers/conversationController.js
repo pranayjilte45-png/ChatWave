@@ -358,7 +358,7 @@ export async function startAiConversation(req, res, next) {
           [conversationId, currentUserId, conversationId, aiUserId]
         );
 
-        const welcomeText = `Hello ${req.user.name}! I'm ChatWave AI. Ask me anything, get help with coding or ideas, or just chat!`;
+        const welcomeText = `Hello ${req.user.name}! I'm Pranay's AI. Ask me anything, get help with coding or ideas, or just chat!`;
         await connection.execute(
           `INSERT INTO messages (conversation_id, sender_id, content, message_type, status)
            VALUES (?, ?, ?, 'text', 'sent')`,
@@ -795,7 +795,7 @@ async function processAiReplyAsync(conversationId, humanUserId, aiUserId, trigge
       });
       io.to(`user:${humanUserId}`).emit('ai_error', {
         conversationId: Number(conversationId),
-        message: 'ChatWave AI could not reply right now. Please try again.',
+        message: "Pranay's AI could not reply right now. Please try again.",
       });
     }
   }

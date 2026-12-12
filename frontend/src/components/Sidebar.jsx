@@ -99,8 +99,8 @@ export default function Sidebar({
             type="button"
             onClick={handleOpenAi}
             disabled={startingAi}
-            title="Talk with ChatWave AI"
-            aria-label="Talk with ChatWave AI"
+            title="Talk with Pranay's AI"
+            aria-label="Talk with Pranay's AI"
             className="px-2 py-1.5 rounded-xl bg-gradient-to-r from-[#38bdf8] to-[#6366f1] text-white text-[11px] font-extrabold inline-flex items-center gap-1 shadow-[0_2px_8px_rgba(56,189,248,0.4),inset_0_1px_0_rgba(255,255,255,0.45)] hover:brightness-110 transition cursor-pointer disabled:opacity-60"
           >
             {startingAi ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Bot className="w-3.5 h-3.5" />}
@@ -183,7 +183,7 @@ export default function Sidebar({
         >
           <span className="flex items-center gap-2 text-xs font-extrabold tracking-wide">
             {startingAi ? <Loader2 className="w-4 h-4 animate-spin" /> : <Bot className="w-4 h-4" />}
-            Talk with ChatWave AI
+            Talk with Pranay&apos;s AI
           </span>
           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white/20 text-[10px] font-bold">
             <Sparkles className="w-3 h-3" />
@@ -258,7 +258,7 @@ export default function Sidebar({
                 ? `${conv.members?.length || 2} members`
                 : 'Started a conversation';
               if (isAiTyping) {
-                previewText = 'ChatWave AI is typing...';
+                previewText = "Pranay's AI is typing...";
               } else if (lastMsg) {
                 const rawPreview =
                   lastMsg.message_type === 'gif'

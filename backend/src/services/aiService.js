@@ -4,7 +4,7 @@ import pool from '../config/db.js';
 import env from '../config/env.js';
 
 export const AI_BOT_EMAIL = 'ai@chatwave.bot';
-const AI_BOT_NAME = 'ChatWave AI';
+const AI_BOT_NAME = "Pranay's AI";
 const AI_BOT_ABOUT = 'Your 24/7 AI Assistant • Ask me anything!';
 
 let cachedAiUserId = null;
@@ -14,11 +14,18 @@ export async function ensureAiBotUser() {
     return cachedAiUserId;
   }
 
-  const [existing] = await pool.execute('SELECT id FROM users WHERE email = ? LIMIT 1', [
+  const [existing] = await pool.execute('SELECT id, name FROM users WHERE email = ? LIMIT 1', [
     AI_BOT_EMAIL,
   ]);
   if (existing.length > 0) {
     cachedAiUserId = Number(existing[0].id);
+    if (existing[0].name !== AI_BOT_NAME) {
+      await pool.execute('UPDATE users SET name = ?, about = ? WHERE id = ?', [
+        AI_BOT_NAME,
+        AI_BOT_ABOUT,
+        cachedAiUserId,
+      ]);
+    }
     return cachedAiUserId;
   }
 
@@ -47,7 +54,7 @@ export async function ensureAiBotUser() {
 }
 
 const SYSTEM_PROMPT =
-  'You are ChatWave AI, a friendly, concise, and helpful AI assistant built into the ChatWave messaging web app (designed by Pranay Jilte). Respond naturally in the language the user writes in (English, Hindi, or Hinglish). Keep answers clear, well-structured, and conversational.';
+  "You are Pranay's AI, a friendly, concise, and helpful AI assistant built into the ChatWave messaging web app (designed by Pranay Jilte). Respond naturally in the language the user writes in (English, Hindi, or Hinglish). Keep answers clear, well-structured, and conversational.";
 
 async function callGemini(historyMessages) {
   const contents = historyMessages.map((m) => ({
