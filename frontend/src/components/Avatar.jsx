@@ -1,8 +1,16 @@
 import { useEffect, useState } from 'react';
-import { Users } from 'lucide-react';
+import { Bot, Users } from 'lucide-react';
 import { getAvatarColor, getInitials } from '../utils/formatters';
 
-export default function Avatar({ name, seed, src, size = 'md', online = false, isGroup = false }) {
+export default function Avatar({
+  name,
+  seed,
+  src,
+  size = 'md',
+  online = false,
+  isGroup = false,
+  isAi = false,
+}) {
   const [imgFailed, setImgFailed] = useState(false);
 
   useEffect(() => {
@@ -32,11 +40,17 @@ export default function Avatar({ name, seed, src, size = 'md', online = false, i
 
   const bg = getAvatarColor(seed || name);
   const initials = getInitials(name);
-  const showImage = Boolean(!isGroup && src && !imgFailed);
+  const showImage = Boolean(!isGroup && !isAi && src && !imgFailed);
 
   return (
     <div className="relative inline-flex shrink-0">
-      {isGroup ? (
+      {isAi ? (
+        <div
+          className={`${sizeClasses[size] || sizeClasses.md} rounded-full bg-gradient-to-br from-[#38bdf8] via-[#6366f1] to-[#E85D04] flex items-center justify-center text-white select-none shadow-[0_4px_14px_rgba(56,189,248,0.45),inset_0_1px_1px_rgba(255,255,255,0.6)]`}
+        >
+          <Bot className={iconSizes[size] || iconSizes.md} />
+        </div>
+      ) : isGroup ? (
         <div
           className={`${sizeClasses[size] || sizeClasses.md} rounded-full bg-gradient-to-br from-[#FFBA08] via-[#E85D04] to-[#9D0208] flex items-center justify-center text-white select-none shadow-[0_4px_12px_rgba(220,47,2,0.35),inset_0_1px_1px_rgba(255,255,255,0.5)]`}
         >
@@ -59,7 +73,7 @@ export default function Avatar({ name, seed, src, size = 'md', online = false, i
           {initials}
         </div>
       )}
-      {online && !isGroup && (
+      {(online || isAi) && !isGroup && (
         <span
           title="Online"
           className={`${dotClasses[size] || dotClasses.md} absolute bottom-0 right-0 rounded-full bg-[#25d366] border-white dark:border-[#111b21] shadow-[0_0_8px_rgba(37,211,102,0.8)]`}

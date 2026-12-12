@@ -7,6 +7,7 @@ import {
   getMessages,
   markConversationRead,
   sendMessage,
+  startAiConversation,
 } from '../controllers/conversationController.js';
 import { authenticateRequest } from '../middleware/auth.js';
 
@@ -16,6 +17,7 @@ router.use(authenticateRequest);
 
 router.get('/', getConversations);
 router.post('/', createOrGetConversation);
+router.post('/ai', startAiConversation);
 router.post('/group', createGroupConversation);
 router.post('/:conversationId/members', addGroupMembers);
 router.get('/:conversationId/messages', getMessages);

@@ -14,7 +14,7 @@ export async function listUsers(req, res, next) {
       const [rows] = await pool.execute(
         `SELECT id, name, email, about, avatar_url, last_seen
          FROM users
-         WHERE id != ? AND (name LIKE ? OR email LIKE ?)
+         WHERE id != ? AND email != 'ai@chatwave.bot' AND (name LIKE ? OR email LIKE ?)
          ORDER BY name ASC
          LIMIT 50`,
         [currentUserId, pattern, pattern]
@@ -25,7 +25,7 @@ export async function listUsers(req, res, next) {
     const [rows] = await pool.execute(
       `SELECT id, name, email, about, avatar_url, last_seen
        FROM users
-       WHERE id != ?
+       WHERE id != ? AND email != 'ai@chatwave.bot'
        ORDER BY name ASC
        LIMIT 100`,
       [currentUserId]

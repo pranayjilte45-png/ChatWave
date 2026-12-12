@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
+  Bot,
   Check,
   CheckCheck,
   Film,
@@ -9,6 +10,7 @@ import {
   Lock,
   MessageCircle,
   SendHorizontal,
+  Sparkles,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import {
@@ -30,8 +32,11 @@ export default function ChatWindow({
   onRetryMessages,
   onSendMessage,
   onAddGroupMembers,
+  onStartAiChat,
   onBack,
   onlineUserIds,
+  isAiTyping,
+  aiError,
 }) {
   const { user } = useAuth();
   const [draft, setDraft] = useState('');
@@ -55,7 +60,7 @@ export default function ChatWindow({
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages.length, conversation?.id]);
+  }, [messages.length, conversation?.id, isAiTyping]);
 
   if (!conversation) {
     return (
@@ -72,9 +77,19 @@ export default function ChatWindow({
           <h2 className="text-3xl font-extrabold tracking-tight text-[#03071E] dark:text-[#fff8ef] mb-2.5">
             Welcome to ChatWave
           </h2>
-          <p className="text-sm text-[#6b4d46] dark:text-[#d5beb6] leading-relaxed mb-7">
-            Send and receive 1-to-1 or group messages in real time. Select a conversation, click New Chat, or start a New Group.
+          <p className="text-sm text-[#6b4d46] dark:text-[#d5beb6] leading-relaxed mb-6">
+            Send and receive 1-to-1, group, GIF, or AI messages in real time. Select a conversation or start chatting with ChatWave AI.
           </p>
+
+          <button
+            type="button"
+            onClick={() => onStartAiChat?.()}
+            className="mb-6 px-5 py-2.5 rounded-2xl bg-gradient-to-r from-[#0ea5e9] via-[#6366f1] to-[#E85D04] text-white text-sm font-extrabold inline-flex items-center gap-2 shadow-[0_8px_20px_rgba(56,189,248,0.35),inset_0_1px_0_rgba(255,255,255,0.45)] hover:brightness-110 transition cursor-pointer"
+          >
+            <Bot className="w-4 h-4" />
+            <span>Talk with ChatWave AI</span>
+            <Sparkles className="w-4 h-4" />
+          </button>
 
           <CreatorBadge variant="card" />
 
@@ -89,8 +104,9 @@ export default function ChatWindow({
 
   const isGroup = Boolean(conversation.is_group);
   const partner = conversation.partner;
+  const isAi = !isGroup && partner?.email === 'ai@chatwave.bot';
   const members = conversation.members || [];
-  const isOnline = !isGroup && onlineUserIds.has(partner?.id);
+  const isOnline = !isGroup && (isAi || onlineUserIds.has(partner?.id));
 
   const onlineMemberCount = isGroup
     ? members.filter((m) => Number(m.id) === Number(user?.id) || onlineUserIds.has(m.id)).length
@@ -170,19 +186,38 @@ export default function ChatWindow({
               seed={isGroup ? `group:${conversation.id}` : partner?.email}
               src={isGroup ? null : partner?.avatar_url}
               isGroup={isGroup}
+              isAi={isAi}
               size="sm"
               online={isOnline}
             />
 
             <div className="min-w-0">
-              <h2 className="text-[15px] font-bold text-[#03071E] dark:text-[#fff8ef] truncate group-hover:text-[#DC2F02] dark:group-hover:text-[#FFBA08] transition">
-                {headerTitle}
-              </h2>
+              <div className="flex items-center gap-1.5">
+                <h2 className="text-[15px] font-bold text-[#03071E] dark:text-[#fff8ef] truncate group-hover:text-[#DC2F02] dark:group-hover:text-[#FFBA08] transition">
+                  {headerTitle}
+                </h2>
+                {isAi && (
+                  <span className="px-1.5 py-0.5 rounded-md bg-sky-100 dark:bg-sky-950 text-[9px] font-extrabold uppercase tracking-wider text-sky-700 dark:text-sky-300 shrink-0">
+                    AI Assistant
+                  </span>
+                )}
+              </div>
               <p className="text-xs truncate">
                 {isGroup ? (
                   <span className="text-[#7a5850] dark:text-[#cbb5ad]">
                     {members.length} members • {onlineMemberCount} online
                   </span>
+                ) : isAi ? (
+                  isAiTyping ? (
+                    <span className="text-sky-600 dark:text-sky-400 font-bold">
+                      thinking &amp; typing...
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center gap-1.5 text-sky-600 dark:text-sky-400 font-bold">
+                      <span className="w-2 h-2 rounded-full bg-[#25d366] shadow-[0_0_6px_#25d366]" />
+                      Always online • Ask me anything
+                    </span>
+                  )
                 ) : isOnline ? (
                   <span className="inline-flex items-center gap-1.5 text-[#E85D04] dark:text-[#FFBA08] font-bold">
                     <span className="w-2 h-2 rounded-full bg-[#25d366] shadow-[0_0_6px_#25d366]" />
@@ -321,22 +356,32 @@ export default function ChatWindow({
                 </div>
               );
             })}
+            {isAiTyping && (
+              <div className="flex justify-start">
+                <div className="bubble-3d-other px-4 py-2.5 rounded-2xl rounded-tl-none inline-flex items-center gap-2 text-xs font-bold text-[#03071E] dark:text-[#FFBA08]">
+                  <Bot className="w-4 h-4 text-sky-500 animate-bounce" />
+                  <span>ChatWave AI is typing...</span>
+                </div>
+              </div>
+            )}
             <div ref={bottomRef} />
           </div>
         )}
       </div>
 
-      {/* Send error banner */}
-      {sendError && (
+      {/* Send / AI error banner */}
+      {(sendError || aiError) && (
         <div className="px-4 py-1.5 bg-red-50 dark:bg-[#370617] border-t border-[#D00000]/40 text-xs text-[#9D0208] dark:text-[#FFBA08] flex items-center justify-between">
-          <span>{sendError}</span>
-          <button
-            type="button"
-            onClick={() => setSendError('')}
-            className="font-semibold underline cursor-pointer"
-          >
-            Dismiss
-          </button>
+          <span>{sendError || aiError}</span>
+          {sendError && (
+            <button
+              type="button"
+              onClick={() => setSendError('')}
+              className="font-semibold underline cursor-pointer"
+            >
+              Dismiss
+            </button>
+          )}
         </div>
       )}
 
@@ -374,7 +419,13 @@ export default function ChatWindow({
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
           onKeyDown={handleKeyDown}
-          placeholder={isGroup ? `Message ${headerTitle}...` : 'Type a message...'}
+          placeholder={
+            isAi
+              ? 'Ask ChatWave AI anything...'
+              : isGroup
+                ? `Message ${headerTitle}...`
+                : 'Type a message...'
+          }
           className="input-3d flex-1 resize-none max-h-32 px-4 py-2.5 rounded-2xl bg-white dark:bg-[#03071E] text-sm text-[#03071E] dark:text-[#fff8ef] placeholder-[#8e6f68] dark:placeholder-[#9e8480] border border-[#e7d4c0] dark:border-[#370617] focus:border-[#E85D04] dark:focus:border-[#FAA307] outline-none leading-5 transition"
         />
 

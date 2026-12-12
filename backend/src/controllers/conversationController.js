@@ -1,5 +1,6 @@
 import pool from '../config/db.js';
 import { getIO } from '../socket/index.js';
+import { ensureAiBotUser, generateAiReply } from '../services/aiService.js';
 
 function mapConversationRow(row, members = []) {
   const isGroup = Boolean(row.is_group);
@@ -324,6 +325,74 @@ export async function createOrGetConversation(req, res, next) {
   }
 }
 
+export async function startAiConversation(req, res, next) {
+  const currentUserId = Number(req.user.id);
+  try {
+    const aiUserId = await ensureAiBotUser();
+    const low = Math.min(currentUserId, aiUserId);
+    const high = Math.max(currentUserId, aiUserId);
+    const directKey = `${low}:${high}`;
+
+    const [existingRows] = await pool.execute(
+      'SELECT id FROM conversations WHERE direct_key = ? LIMIT 1',
+      [directKey]
+    );
+
+    let conversationId;
+    let created = false;
+    if (existingRows.length > 0) {
+      conversationId = existingRows[0].id;
+    } else {
+      created = true;
+      const connection = await pool.getConnection();
+      try {
+        await connection.beginTransaction();
+        const [convResult] = await connection.execute(
+          'INSERT INTO conversations (direct_key, is_group) VALUES (?, 0)',
+          [directKey]
+        );
+        conversationId = convResult.insertId;
+
+        await connection.execute(
+          'INSERT INTO conversation_members (conversation_id, user_id) VALUES (?, ?), (?, ?)',
+          [conversationId, currentUserId, conversationId, aiUserId]
+        );
+
+        const welcomeText = `Hello ${req.user.name}! I'm ChatWave AI. Ask me anything, get help with coding or ideas, or just chat!`;
+        await connection.execute(
+          `INSERT INTO messages (conversation_id, sender_id, content, message_type, status)
+           VALUES (?, ?, ?, 'text', 'sent')`,
+          [conversationId, aiUserId, welcomeText]
+        );
+        await connection.commit();
+      } catch (txError) {
+        await connection.rollback();
+        if (txError.code === 'ER_DUP_ENTRY') {
+          const [retryRows] = await pool.execute(
+            'SELECT id FROM conversations WHERE direct_key = ? LIMIT 1',
+            [directKey]
+          );
+          if (retryRows.length > 0) {
+            conversationId = retryRows[0].id;
+            created = false;
+          } else {
+            throw txError;
+          }
+        } else {
+          throw txError;
+        }
+      } finally {
+        connection.release();
+      }
+    }
+
+    const conversation = await fetchConversationByIdForUser(conversationId, currentUserId);
+    return res.status(created ? 201 : 200).json({ conversation });
+  } catch (error) {
+    return next(error);
+  }
+}
+
 export async function createGroupConversation(req, res, next) {
   const currentUserId = Number(req.user.id);
   const groupName = String(req.body?.name || '').trim();
@@ -630,8 +699,104 @@ export async function sendMessage(req, res, next) {
       }
     }
 
+    // Trigger real-time AI reply asynchronously if this 1-to-1 chat is with ChatWave AI
+    if (!authCheck.isGroup && recipientIds.length === 1) {
+      const aiUserId = await ensureAiBotUser().catch(() => null);
+      if (aiUserId && recipientIds[0] === aiUserId) {
+        processAiReplyAsync(conversationId, Number(req.user.id), aiUserId, insertResult.insertId);
+      }
+    }
+
     return res.status(201).json({ message });
   } catch (error) {
     return next(error);
+  }
+}
+
+async function processAiReplyAsync(conversationId, humanUserId, aiUserId, triggerMessageId) {
+  const io = getIO();
+  try {
+    // Mark human message as read by AI right away
+    await pool.execute(
+      `UPDATE messages SET status = 'read', read_at = CURRENT_TIMESTAMP WHERE id = ? AND status = 'sent'`,
+      [triggerMessageId]
+    );
+    if (io) {
+      io.to(`user:${humanUserId}`).emit('messages_read', {
+        conversationId: Number(conversationId),
+        readerId: aiUserId,
+        messageIds: [triggerMessageId],
+      });
+      io.to(`user:${humanUserId}`).emit('ai_typing', {
+        conversationId: Number(conversationId),
+        isTyping: true,
+      });
+    }
+
+    const [recentRows] = await pool.execute(
+      `SELECT sender_id, content, message_type
+       FROM messages
+       WHERE conversation_id = ?
+       ORDER BY id DESC
+       LIMIT 12`,
+      [conversationId]
+    );
+    const historyRows = [...recentRows].reverse();
+
+    const aiReplyText = await generateAiReply(historyRows, aiUserId);
+
+    const [aiInsert] = await pool.execute(
+      `INSERT INTO messages (conversation_id, sender_id, content, message_type, status)
+       VALUES (?, ?, ?, 'text', 'sent')`,
+      [conversationId, aiUserId, aiReplyText]
+    );
+
+    await pool.execute('UPDATE conversations SET updated_at = CURRENT_TIMESTAMP WHERE id = ?', [
+      conversationId,
+    ]);
+
+    const [aiMsgRows] = await pool.execute(
+      `SELECT
+         m.id,
+         m.conversation_id,
+         m.sender_id,
+         u.name AS sender_name,
+         u.avatar_url AS sender_avatar_url,
+         m.content,
+         m.message_type,
+         m.media_url,
+         m.status,
+         m.read_at,
+         m.created_at
+       FROM messages m
+       INNER JOIN users u ON u.id = m.sender_id
+       WHERE m.id = ?
+       LIMIT 1`,
+      [aiInsert.insertId]
+    );
+
+    if (io && aiMsgRows.length > 0) {
+      const aiConversation = await fetchConversationByIdForUser(conversationId, humanUserId);
+      io.to(`user:${humanUserId}`).emit('ai_typing', {
+        conversationId: Number(conversationId),
+        isTyping: false,
+      });
+      io.to(`user:${humanUserId}`).emit('new_message', {
+        message: aiMsgRows[0],
+        conversation: aiConversation,
+      });
+    }
+  } catch (error) {
+    console.error('AI reply generation error:', error.message);
+    if (io) {
+      io.to(`user:${humanUserId}`).emit('ai_typing', {
+        conversationId: Number(conversationId),
+        isTyping: false,
+      });
+      io.to(`user:${humanUserId}`).emit('ai_error', {
+        conversationId: Number(conversationId),
+        message: 'ChatWave AI could not reply right now. Please try again.',
+      });
+    }
   }
 }

@@ -68,7 +68,9 @@ export async function getAdminDashboard(req, res, next) {
   try {
     const search = String(req.query?.search || '').trim();
 
-    const [[userCountRow]] = await pool.query('SELECT COUNT(*) AS total_users FROM users');
+    const [[userCountRow]] = await pool.query(
+      "SELECT COUNT(*) AS total_users FROM users WHERE email != 'ai@chatwave.bot'"
+    );
     const [[convCountRow]] = await pool.query(
       'SELECT COUNT(*) AS total_conversations, SUM(CASE WHEN is_group = 1 THEN 1 ELSE 0 END) AS total_groups FROM conversations'
     );
@@ -80,7 +82,7 @@ export async function getAdminDashboard(req, res, next) {
       const [rows] = await pool.execute(
         `SELECT id, name, email, about, avatar_url, last_seen, created_at
          FROM users
-         WHERE name LIKE ? OR email LIKE ?
+         WHERE email != 'ai@chatwave.bot' AND (name LIKE ? OR email LIKE ?)
          ORDER BY created_at DESC`,
         [pattern, pattern]
       );
@@ -89,6 +91,7 @@ export async function getAdminDashboard(req, res, next) {
       const [rows] = await pool.execute(
         `SELECT id, name, email, about, avatar_url, last_seen, created_at
          FROM users
+         WHERE email != 'ai@chatwave.bot'
          ORDER BY created_at DESC`
       );
       users = rows;

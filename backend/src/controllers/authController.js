@@ -66,6 +66,9 @@ export async function login(req, res, next) {
     if (!email || !password) {
       return res.status(400).json({ message: 'Email and password are required.' });
     }
+    if (email === 'ai@chatwave.bot') {
+      return res.status(403).json({ message: 'System AI bot account cannot be logged into.' });
+    }
 
     const [rows] = await pool.execute(
       'SELECT id, name, email, password_hash, about, avatar_url, last_seen, created_at FROM users WHERE email = ? LIMIT 1',

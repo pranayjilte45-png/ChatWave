@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import {
+  Bot,
   Check,
   CheckCheck,
   Film,
@@ -9,6 +10,7 @@ import {
   MessageSquarePlus,
   Moon,
   Search,
+  Sparkles,
   Sun,
   Users,
   X,
@@ -31,13 +33,16 @@ export default function Sidebar({
   activeConversationId,
   onSelectConversation,
   onStartConversation,
+  onStartAiChat,
   onCreateGroup,
   onlineUserIds,
+  aiTypingConvIds,
 }) {
   const { user, logout } = useAuth();
   const { isDark, toggleTheme } = useTheme();
 
   const [searchQuery, setSearchQuery] = useState('');
+  const [startingAi, setStartingAi] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
   const [newChatOpen, setNewChatOpen] = useState(false);
   const [newGroupOpen, setNewGroupOpen] = useState(false);
@@ -55,6 +60,16 @@ export default function Sidebar({
       return title.includes(q) || email.includes(q) || preview.includes(q);
     });
   }, [conversations, searchQuery]);
+
+  const handleOpenAi = async () => {
+    if (!onStartAiChat || startingAi) return;
+    setStartingAi(true);
+    try {
+      await onStartAiChat();
+    } finally {
+      setStartingAi(false);
+    }
+  };
 
   return (
     <aside className="relative w-full md:w-[350px] lg:w-[390px] h-full flex flex-col home-bg border-r border-[#eddcc9] dark:border-[#1e3a5f]/60 shrink-0">
@@ -80,6 +95,18 @@ export default function Sidebar({
         </button>
 
         <div className="flex items-center gap-1.5 text-[#6A040F] dark:text-[#FAA307]">
+          <button
+            type="button"
+            onClick={handleOpenAi}
+            disabled={startingAi}
+            title="Talk with ChatWave AI"
+            aria-label="Talk with ChatWave AI"
+            className="px-2 py-1.5 rounded-xl bg-gradient-to-r from-[#38bdf8] to-[#6366f1] text-white text-[11px] font-extrabold inline-flex items-center gap-1 shadow-[0_2px_8px_rgba(56,189,248,0.4),inset_0_1px_0_rgba(255,255,255,0.45)] hover:brightness-110 transition cursor-pointer disabled:opacity-60"
+          >
+            {startingAi ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Bot className="w-3.5 h-3.5" />}
+            <span>AI</span>
+          </button>
+
           <button
             type="button"
             onClick={() => setNewGroupOpen(true)}
@@ -126,7 +153,7 @@ export default function Sidebar({
       <CreatorBadge variant="banner" onAdminClick={() => setAdminOpen(true)} />
 
       {/* 3D Recessed Search Bar */}
-      <div className="px-2.5 py-2 shrink-0">
+      <div className="px-2.5 py-2 space-y-2 shrink-0">
         <div className="input-3d relative flex items-center bg-white/90 dark:bg-[#071126]/80 backdrop-blur-md rounded-xl px-3.5 py-1.5 border border-[#e7d4c0] dark:border-[#1e3a5f]/70 focus-within:border-[#E85D04] dark:focus-within:border-[#38bdf8] focus-within:bg-white dark:focus-within:bg-[#0a1733] transition">
           <Search className="w-4 h-4 text-[#9D0208] dark:text-[#F48C06] shrink-0" />
           <input
@@ -147,6 +174,22 @@ export default function Sidebar({
             </button>
           )}
         </div>
+
+        <button
+          type="button"
+          onClick={handleOpenAi}
+          disabled={startingAi}
+          className="w-full px-3 py-2 rounded-xl bg-gradient-to-r from-[#0ea5e9]/90 via-[#6366f1]/90 to-[#E85D04]/90 hover:brightness-110 text-white shadow-[0_4px_14px_rgba(56,189,248,0.28),inset_0_1px_0_rgba(255,255,255,0.4)] flex items-center justify-between gap-2 transition cursor-pointer disabled:opacity-60"
+        >
+          <span className="flex items-center gap-2 text-xs font-extrabold tracking-wide">
+            {startingAi ? <Loader2 className="w-4 h-4 animate-spin" /> : <Bot className="w-4 h-4" />}
+            Talk with ChatWave AI
+          </span>
+          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white/20 text-[10px] font-bold">
+            <Sparkles className="w-3 h-3" />
+            Ask Anything
+          </span>
+        </button>
       </div>
 
       {/* 3D Conversation Card List */}
@@ -203,7 +246,9 @@ export default function Sidebar({
               const isActive = conv.id === activeConversationId;
               const isGroup = Boolean(conv.is_group);
               const partner = conv.partner;
-              const isOnline = !isGroup && onlineUserIds.has(partner?.id);
+              const isAi = !isGroup && partner?.email === 'ai@chatwave.bot';
+              const isOnline = !isGroup && (isAi || onlineUserIds.has(partner?.id));
+              const isAiTyping = Boolean(aiTypingConvIds?.has(Number(conv.id)));
               const lastMsg = conv.last_message;
               const isOwnLastMsg = lastMsg && Number(lastMsg.sender_id) === Number(user?.id);
               const unreadCount = Number(conv.unread_count || 0);
@@ -212,7 +257,9 @@ export default function Sidebar({
               let previewText = isGroup
                 ? `${conv.members?.length || 2} members`
                 : 'Started a conversation';
-              if (lastMsg) {
+              if (isAiTyping) {
+                previewText = 'ChatWave AI is typing...';
+              } else if (lastMsg) {
                 const rawPreview =
                   lastMsg.message_type === 'gif'
                     ? lastMsg.content
@@ -226,7 +273,17 @@ export default function Sidebar({
                 }
               }
 
-              return (
+              const handleOpenAi = async () => {
+    if (!onStartAiChat || startingAi) return;
+    setStartingAi(true);
+    try {
+      await onStartAiChat();
+    } finally {
+      setStartingAi(false);
+    }
+  };
+
+  return (
                 <li key={conv.id}>
                   <button
                     type="button"
@@ -246,6 +303,7 @@ export default function Sidebar({
                       seed={isGroup ? `group:${conv.id}` : partner?.email}
                       src={isGroup ? null : partner?.avatar_url}
                       isGroup={isGroup}
+                      isAi={isAi}
                       size="md"
                       online={isOnline}
                     />
@@ -259,6 +317,11 @@ export default function Sidebar({
                           {isGroup && (
                             <span className="px-1.5 py-0.5 rounded-md bg-[#fff1d2] dark:bg-[#370617] text-[9px] font-extrabold uppercase tracking-wider text-[#DC2F02] dark:text-[#FFBA08] shrink-0">
                               Group
+                            </span>
+                          )}
+                          {isAi && (
+                            <span className="px-1.5 py-0.5 rounded-md bg-sky-100 dark:bg-sky-950 text-[9px] font-extrabold uppercase tracking-wider text-sky-700 dark:text-sky-300 shrink-0">
+                              AI
                             </span>
                           )}
                         </div>

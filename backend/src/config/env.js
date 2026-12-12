@@ -25,6 +25,8 @@ const env = {
   adminEmail: (process.env.ADMIN_EMAIL || '').trim().toLowerCase(),
   adminPassword: process.env.ADMIN_PASSWORD || '',
   giphyApiKey: (process.env.GIPHY_API_KEY || '').trim(),
+  geminiApiKey: (process.env.GEMINI_API_KEY || '').trim(),
+  openaiApiKey: (process.env.OPENAI_API_KEY || '').trim(),
 };
 
 if (!env.jwtSecret) {

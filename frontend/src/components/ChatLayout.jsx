@@ -18,6 +18,8 @@ export default function ChatLayout() {
   const [messagesError, setMessagesError] = useState('');
 
   const [onlineUserIds, setOnlineUserIds] = useState(() => new Set());
+  const [aiTypingConvIds, setAiTypingConvIds] = useState(() => new Set());
+  const [aiErrorByConv, setAiErrorByConv] = useState({});
 
   const activeConvIdRef = useRef(activeConversationId);
   activeConvIdRef.current = activeConversationId;
@@ -238,6 +240,32 @@ export default function ChatLayout() {
       );
     };
 
+    const handleAiTyping = ({ conversationId, isTyping }) => {
+      const convId = Number(conversationId);
+      setAiTypingConvIds((prev) => {
+        const next = new Set(prev);
+        if (isTyping) next.add(convId);
+        else next.delete(convId);
+        return next;
+      });
+      if (isTyping) {
+        setAiErrorByConv((prev) => {
+          if (!prev[convId]) return prev;
+          const copy = { ...prev };
+          delete copy[convId];
+          return copy;
+        });
+      }
+    };
+
+    const handleAiError = ({ conversationId, message }) => {
+      const convId = Number(conversationId);
+      setAiErrorByConv((prev) => ({
+        ...prev,
+        [convId]: message || 'ChatWave AI could not reply right now.',
+      }));
+    };
+
     socket.on('online_users', handleOnlineUsers);
     socket.on('user_online', handleUserOnline);
     socket.on('user_offline', handleUserOffline);
@@ -246,6 +274,8 @@ export default function ChatLayout() {
     socket.on('conversation_updated', handleConversationUpdated);
     socket.on('new_message', handleNewMessage);
     socket.on('messages_read', handleMessagesRead);
+    socket.on('ai_typing', handleAiTyping);
+    socket.on('ai_error', handleAiError);
 
     return () => {
       socket.off('online_users', handleOnlineUsers);
@@ -256,6 +286,8 @@ export default function ChatLayout() {
       socket.off('conversation_updated', handleConversationUpdated);
       socket.off('new_message', handleNewMessage);
       socket.off('messages_read', handleMessagesRead);
+      socket.off('ai_typing', handleAiTyping);
+      socket.off('ai_error', handleAiError);
       disconnectSocket();
     };
   }, [token, user?.id, fetchConversations, markConversationRead]);
@@ -267,6 +299,18 @@ export default function ChatLayout() {
 
   const handleStartConversation = async (targetUser) => {
     const res = await apiClient.post('/conversations', { recipientId: targetUser.id });
+    const conv = res.data.conversation;
+    setConversations((prev) => {
+      const exists = prev.some((c) => Number(c.id) === Number(conv.id));
+      if (exists) return prev;
+      return [conv, ...prev];
+    });
+    setActiveConversationId(conv.id);
+    fetchMessages(conv.id);
+  };
+
+  const handleStartAiChat = async () => {
+    const res = await apiClient.post('/conversations/ai');
     const conv = res.data.conversation;
     setConversations((prev) => {
       const exists = prev.some((c) => Number(c.id) === Number(conv.id));
@@ -353,8 +397,10 @@ export default function ChatLayout() {
             activeConversationId={activeConversationId}
             onSelectConversation={handleSelectConversation}
             onStartConversation={handleStartConversation}
+            onStartAiChat={handleStartAiChat}
             onCreateGroup={handleCreateGroup}
             onlineUserIds={onlineUserIds}
+            aiTypingConvIds={aiTypingConvIds}
           />
         </div>
 
@@ -374,8 +420,11 @@ export default function ChatLayout() {
             }
             onSendMessage={handleSendMessage}
             onAddGroupMembers={handleAddGroupMembers}
+            onStartAiChat={handleStartAiChat}
             onBack={() => setActiveConversationId(null)}
             onlineUserIds={onlineUserIds}
+            isAiTyping={Boolean(activeConversationId && aiTypingConvIds.has(Number(activeConversationId)))}
+            aiError={activeConversationId ? aiErrorByConv[Number(activeConversationId)] || '' : ''}
           />
         </div>
       </div>
