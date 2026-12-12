@@ -24,6 +24,7 @@ const env = {
   jwtExpiresIn: process.env.JWT_EXPIRES_IN || '7d',
   adminEmail: (process.env.ADMIN_EMAIL || '').trim().toLowerCase(),
   adminPassword: process.env.ADMIN_PASSWORD || '',
+  giphyApiKey: (process.env.GIPHY_API_KEY || '').trim(),
 };
 
 if (!env.jwtSecret) {

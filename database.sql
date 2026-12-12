@@ -62,6 +62,8 @@ CREATE TABLE IF NOT EXISTS `messages` (
   `conversation_id` INT UNSIGNED NOT NULL,
   `sender_id` INT UNSIGNED NOT NULL,
   `content` TEXT NOT NULL,
+  `message_type` ENUM('text', 'gif') NOT NULL DEFAULT 'text',
+  `media_url` MEDIUMTEXT NULL DEFAULT NULL,
   `status` ENUM('sent', 'read') NOT NULL DEFAULT 'sent',
   `read_at` TIMESTAMP NULL DEFAULT NULL,
   `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,

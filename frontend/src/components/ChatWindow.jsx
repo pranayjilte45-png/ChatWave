@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   Check,
   CheckCheck,
+  Film,
   Info,
   Loader2,
   Lock,
@@ -19,6 +20,7 @@ import {
 import Avatar from './Avatar';
 import CreatorBadge from './CreatorBadge';
 import GroupInfoDrawer from './GroupInfoDrawer';
+import GifPicker from './GifPicker';
 
 export default function ChatWindow({
   conversation,
@@ -36,6 +38,7 @@ export default function ChatWindow({
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState('');
   const [groupInfoOpen, setGroupInfoOpen] = useState(false);
+  const [gifPickerOpen, setGifPickerOpen] = useState(false);
 
   const bottomRef = useRef(null);
   const inputRef = useRef(null);
@@ -44,6 +47,7 @@ export default function ChatWindow({
     setDraft('');
     setSendError('');
     setGroupInfoOpen(false);
+    setGifPickerOpen(false);
     if (conversation) {
       inputRef.current?.focus();
     }
@@ -102,11 +106,32 @@ export default function ChatWindow({
     setSending(true);
     setSendError('');
     try {
-      await onSendMessage(conversation.id, content);
+      await onSendMessage(conversation.id, { content, message_type: 'text' });
       setDraft('');
       inputRef.current?.focus();
     } catch (err) {
       setSendError(err?.message || 'Failed to send message.');
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const handleSendGif = async (mediaUrl) => {
+    if (!mediaUrl || sending) return;
+    setSending(true);
+    setSendError('');
+    try {
+      const caption = draft.trim();
+      await onSendMessage(conversation.id, {
+        content: caption,
+        message_type: 'gif',
+        media_url: mediaUrl,
+      });
+      setDraft('');
+      setGifPickerOpen(false);
+      inputRef.current?.focus();
+    } catch (err) {
+      setSendError(err?.message || 'Failed to send GIF.');
     } finally {
       setSending(false);
     }
@@ -257,11 +282,25 @@ export default function ChatWindow({
                       }`}
                     >
                       {showSenderLabel && (
-                        <p className="text-[11px] font-extrabold text-[#DC2F02] dark:text-[#FFBA08] mb-0.5">
+                        <p className="text-[11px] font-extrabold text-[#DC2F02] dark:text-[#FFBA08] mb-1">
                           {msg.sender_name || 'Member'}
                         </p>
                       )}
-                      <span className="whitespace-pre-wrap">{msg.content}</span>
+                      {msg.message_type === 'gif' && msg.media_url ? (
+                        <div className="space-y-1.5">
+                          <img
+                            src={msg.media_url}
+                            alt={msg.content || 'Animated GIF'}
+                            loading="lazy"
+                            className="rounded-xl max-w-[230px] sm:max-w-[270px] max-h-[260px] w-full object-cover bg-black/15 shadow-sm"
+                          />
+                          {msg.content && (
+                            <p className="whitespace-pre-wrap pt-0.5">{msg.content}</p>
+                          )}
+                        </div>
+                      ) : (
+                        <span className="whitespace-pre-wrap">{msg.content}</span>
+                      )}
                       <span
                         className={`inline-flex items-center gap-1 float-right ml-2.5 mt-1.5 text-[11px] select-none ${
                           isOwn
@@ -301,11 +340,34 @@ export default function ChatWindow({
         </div>
       )}
 
+      {/* GIF Picker Panel */}
+      <GifPicker
+        open={gifPickerOpen}
+        onClose={() => setGifPickerOpen(false)}
+        onSendGif={handleSendGif}
+        sending={sending}
+      />
+
       {/* 3D Message Input Bar */}
       <form
         onSubmit={handleSubmit}
-        className="px-3 sm:px-4 py-3 bg-gradient-to-b from-[#fffaf4] to-[#f4e5d5] dark:from-[#1b0820] dark:to-[#0d0a24] border-t border-[#eddcc9] dark:border-[#370617] flex items-end gap-2.5 shrink-0"
+        className="px-3 sm:px-4 py-3 bg-gradient-to-b from-[#fffaf4] to-[#f4e5d5] dark:from-[#1b0820] dark:to-[#0d0a24] border-t border-[#eddcc9] dark:border-[#370617] flex items-end gap-2 shrink-0"
       >
+        <button
+          type="button"
+          onClick={() => setGifPickerOpen((prev) => !prev)}
+          title="Send a GIF"
+          aria-label="Toggle GIF picker"
+          className={`h-11 px-3 rounded-2xl font-extrabold text-xs inline-flex items-center gap-1 transition shrink-0 cursor-pointer border ${
+            gifPickerOpen
+              ? 'bg-[#E85D04] text-white border-[#E85D04] shadow-sm'
+              : 'bg-white dark:bg-[#03071E] text-[#DC2F02] dark:text-[#FFBA08] border-[#e7d4c0] dark:border-[#370617] hover:border-[#E85D04]'
+          }`}
+        >
+          <Film className="w-4 h-4" />
+          <span>GIF</span>
+        </button>
+
         <textarea
           ref={inputRef}
           rows={1}

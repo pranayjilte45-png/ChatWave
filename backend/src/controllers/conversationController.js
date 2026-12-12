@@ -31,6 +31,8 @@ function mapConversationRow(row, members = []) {
           sender_id: row.last_message_sender_id,
           sender_name: row.last_message_sender_name || null,
           content: row.last_message_content,
+          message_type: row.last_message_type || 'text',
+          media_url: row.last_message_media_url || null,
           status: row.last_message_status,
           created_at: row.last_message_created_at,
         }
@@ -86,6 +88,8 @@ const CONVERSATION_SELECT_SQL = `
     lm.sender_id AS last_message_sender_id,
     lm_sender.name AS last_message_sender_name,
     lm.content AS last_message_content,
+    lm.message_type AS last_message_type,
+    lm.media_url AS last_message_media_url,
     lm.status AS last_message_status,
     lm.created_at AS last_message_created_at,
     (
@@ -493,6 +497,8 @@ export async function getMessages(req, res, next) {
          u.name AS sender_name,
          u.avatar_url AS sender_avatar_url,
          m.content,
+         m.message_type,
+         m.media_url,
          m.status,
          m.read_at,
          m.created_at
@@ -535,12 +541,31 @@ export async function sendMessage(req, res, next) {
       return res.status(400).json({ message: 'Invalid conversation ID.' });
     }
 
+    const messageType = req.body?.message_type === 'gif' ? 'gif' : 'text';
     const content = String(req.body?.content || '').trim();
-    if (!content) {
-      return res.status(400).json({ message: 'Message content cannot be empty.' });
-    }
-    if (content.length > 5000) {
-      return res.status(400).json({ message: 'Message cannot exceed 5000 characters.' });
+    const rawMediaUrl = req.body?.media_url ? String(req.body.media_url).trim() : null;
+
+    if (messageType === 'text') {
+      if (!content) {
+        return res.status(400).json({ message: 'Message content cannot be empty.' });
+      }
+      if (content.length > 5000) {
+        return res.status(400).json({ message: 'Message cannot exceed 5000 characters.' });
+      }
+    } else {
+      if (!rawMediaUrl) {
+        return res.status(400).json({ message: 'GIF URL or image data is required.' });
+      }
+      const isHttpUrl = /^https?:\/\/.+/i.test(rawMediaUrl) && rawMediaUrl.length <= 2000;
+      const isGifDataUrl =
+        /^data:image\/(gif|webp);base64,[A-Za-z0-9+/=]+$/i.test(rawMediaUrl) &&
+        rawMediaUrl.length <= 2800000;
+      if (!isHttpUrl && !isGifDataUrl) {
+        return res.status(400).json({ message: 'Invalid or oversized GIF (max ~2 MB).' });
+      }
+      if (content.length > 500) {
+        return res.status(400).json({ message: 'GIF caption cannot exceed 500 characters.' });
+      }
     }
 
     const authCheck = await assertConversationMember(conversationId, req.user.id);
@@ -548,10 +573,11 @@ export async function sendMessage(req, res, next) {
       return res.status(authCheck.errorStatus).json({ message: authCheck.errorMessage });
     }
 
+    const mediaUrlToStore = messageType === 'gif' ? rawMediaUrl : null;
     const [insertResult] = await pool.execute(
-      `INSERT INTO messages (conversation_id, sender_id, content, status)
-       VALUES (?, ?, ?, 'sent')`,
-      [conversationId, req.user.id, content]
+      `INSERT INTO messages (conversation_id, sender_id, content, message_type, media_url, status)
+       VALUES (?, ?, ?, ?, ?, 'sent')`,
+      [conversationId, req.user.id, content, messageType, mediaUrlToStore]
     );
 
     await pool.execute(
@@ -573,6 +599,8 @@ export async function sendMessage(req, res, next) {
          u.name AS sender_name,
          u.avatar_url AS sender_avatar_url,
          m.content,
+         m.message_type,
+         m.media_url,
          m.status,
          m.read_at,
          m.created_at

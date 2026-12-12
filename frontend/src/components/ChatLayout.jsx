@@ -298,9 +298,10 @@ export default function ChatLayout() {
     return updatedConv;
   };
 
-  const handleSendMessage = async (conversationId, content) => {
+  const handleSendMessage = async (conversationId, payload) => {
+    const body = typeof payload === 'string' ? { content: payload, message_type: 'text' } : payload;
     try {
-      const res = await apiClient.post(`/conversations/${conversationId}/messages`, { content });
+      const res = await apiClient.post(`/conversations/${conversationId}/messages`, body);
       const createdMessage = res.data.message;
 
       setMessagesByConv((prev) => {

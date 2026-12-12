@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import {
   Check,
   CheckCheck,
+  Film,
   Loader2,
   LogOut,
   MessageCircle,
@@ -212,10 +213,16 @@ export default function Sidebar({
                 ? `${conv.members?.length || 2} members`
                 : 'Started a conversation';
               if (lastMsg) {
+                const rawPreview =
+                  lastMsg.message_type === 'gif'
+                    ? lastMsg.content
+                      ? `GIF: ${lastMsg.content}`
+                      : 'GIF'
+                    : lastMsg.content;
                 if (isGroup && !isOwnLastMsg && lastMsg.sender_name) {
-                  previewText = `${lastMsg.sender_name}: ${lastMsg.content}`;
+                  previewText = `${lastMsg.sender_name}: ${rawPreview}`;
                 } else {
-                  previewText = lastMsg.content;
+                  previewText = rawPreview;
                 }
               }
 
@@ -276,6 +283,9 @@ export default function Sidebar({
                                 <Check className="w-4 h-4 text-[#9c7d76]" />
                               )}
                             </span>
+                          )}
+                          {lastMsg?.message_type === 'gif' && (
+                            <Film className="w-3.5 h-3.5 text-[#E85D04] dark:text-[#FFBA08] shrink-0" />
                           )}
                           <span className="truncate">{previewText}</span>
                         </div>

@@ -82,6 +82,8 @@ export async function ensureDatabaseSchema() {
       conversation_id INT UNSIGNED NOT NULL,
       sender_id INT UNSIGNED NOT NULL,
       content TEXT NOT NULL,
+      message_type ENUM('text', 'gif') NOT NULL DEFAULT 'text',
+      media_url MEDIUMTEXT NULL DEFAULT NULL,
       status ENUM('sent', 'read') NOT NULL DEFAULT 'sent',
       read_at TIMESTAMP NULL DEFAULT NULL,
       created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -94,6 +96,19 @@ export async function ensureDatabaseSchema() {
         FOREIGN KEY (sender_id) REFERENCES users (id) ON DELETE CASCADE
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
   `);
+
+  const [msgCols] = await pool.query('SHOW COLUMNS FROM messages');
+  const colNames = new Set(msgCols.map((c) => c.Field));
+  if (!colNames.has('message_type')) {
+    await pool.query(
+      "ALTER TABLE messages ADD COLUMN message_type ENUM('text', 'gif') NOT NULL DEFAULT 'text' AFTER content"
+    );
+  }
+  if (!colNames.has('media_url')) {
+    await pool.query(
+      'ALTER TABLE messages ADD COLUMN media_url MEDIUMTEXT NULL DEFAULT NULL AFTER message_type'
+    );
+  }
 }
 
 export default pool;
