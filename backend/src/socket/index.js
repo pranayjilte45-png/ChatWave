@@ -6,6 +6,17 @@ import pool from '../config/db.js';
 let ioInstance = null;
 const onlineSocketsByUser = new Map(); // userId -> Set<socketId>
 
+async function verifyCallParticipants(conversationId, callerId, targetUserId) {
+  const convId = Number(conversationId);
+  if (!Number.isInteger(convId) || convId <= 0) return false;
+  const [rows] = await pool.execute(
+    'SELECT user_id FROM conversation_members WHERE conversation_id = ?',
+    [convId]
+  );
+  const memberIds = rows.map((r) => Number(r.user_id));
+  return memberIds.includes(Number(callerId)) && memberIds.includes(Number(targetUserId));
+}
+
 export function initSocket(httpServer) {
   ioInstance = new Server(httpServer, {
     cors: {
@@ -58,6 +69,86 @@ export function initSocket(httpServer) {
     if (wasOffline) {
       socket.broadcast.emit('user_online', { userId });
     }
+
+    // WebRTC 1-to-1 Video / Audio Call Signaling
+    socket.on('call:offer', async ({ toUserId, conversationId, callType, offer }) => {
+      try {
+        const targetId = Number(toUserId);
+        if (!targetId || targetId === userId || !offer) return;
+
+        const isAllowed = await verifyCallParticipants(conversationId, userId, targetId);
+        if (!isAllowed) {
+          socket.emit('call:unavailable', {
+            toUserId: targetId,
+            conversationId,
+            reason: 'You do not have permission to call this user.',
+          });
+          return;
+        }
+
+        const targetSockets = onlineSocketsByUser.get(targetId);
+        if (!targetSockets || targetSockets.size === 0) {
+          socket.emit('call:unavailable', {
+            toUserId: targetId,
+            conversationId,
+            reason: 'User is currently offline.',
+          });
+          return;
+        }
+
+        ioInstance.to(`user:${targetId}`).emit('call:incoming', {
+          fromUser: {
+            id: socket.user.id,
+            name: socket.user.name,
+            email: socket.user.email,
+            avatar_url: socket.user.avatar_url,
+          },
+          conversationId: Number(conversationId),
+          callType: callType === 'audio' ? 'audio' : 'video',
+          offer,
+        });
+      } catch (err) {
+        console.error('call:offer error:', err.message);
+      }
+    });
+
+    socket.on('call:answer', ({ toUserId, conversationId, answer }) => {
+      const targetId = Number(toUserId);
+      if (!targetId || !answer) return;
+      ioInstance.to(`user:${targetId}`).emit('call:answered', {
+        fromUserId: userId,
+        conversationId: Number(conversationId),
+        answer,
+      });
+    });
+
+    socket.on('call:ice-candidate', ({ toUserId, candidate }) => {
+      const targetId = Number(toUserId);
+      if (!targetId || !candidate) return;
+      ioInstance.to(`user:${targetId}`).emit('call:ice-candidate', {
+        fromUserId: userId,
+        candidate,
+      });
+    });
+
+    socket.on('call:reject', ({ toUserId, conversationId, reason }) => {
+      const targetId = Number(toUserId);
+      if (!targetId) return;
+      ioInstance.to(`user:${targetId}`).emit('call:rejected', {
+        fromUserId: userId,
+        conversationId: Number(conversationId),
+        reason: reason || 'Call declined.',
+      });
+    });
+
+    socket.on('call:end', ({ toUserId, conversationId }) => {
+      const targetId = Number(toUserId);
+      if (!targetId) return;
+      ioInstance.to(`user:${targetId}`).emit('call:ended', {
+        fromUserId: userId,
+        conversationId: Number(conversationId),
+      });
+    });
 
     socket.on('disconnect', async () => {
       const sockets = onlineSocketsByUser.get(userId);

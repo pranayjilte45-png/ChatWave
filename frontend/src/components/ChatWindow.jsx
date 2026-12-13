@@ -9,8 +9,10 @@ import {
   Loader2,
   Lock,
   MessageCircle,
+  Phone,
   SendHorizontal,
   Sparkles,
+  Video,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import {
@@ -33,6 +35,7 @@ export default function ChatWindow({
   onSendMessage,
   onAddGroupMembers,
   onStartAiChat,
+  onStartCall,
   onBack,
   onlineUserIds,
   isAiTyping,
@@ -247,11 +250,36 @@ export default function ChatWindow({
             <span className="hidden sm:inline">Group Info</span>
           </button>
         ) : (
-          partner?.about && (
-            <p className="hidden lg:block text-xs font-medium text-[#6A040F] dark:text-[#FAA307] max-w-[260px] truncate bg-white/80 dark:bg-[#370617]/70 px-3.5 py-1.5 rounded-full shadow-[0_2px_6px_rgba(55,6,23,0.06),inset_0_1px_0_rgba(255,255,255,0.9)] dark:shadow-sm">
-              {partner.about}
-            </p>
-          )
+          <div className="flex items-center gap-2">
+            {!isAi && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => onStartCall?.(conversation, 'audio')}
+                  title={isOnline ? 'Start voice call' : 'Voice call (user offline)'}
+                  aria-label="Voice call"
+                  className="p-2 rounded-xl bg-white/85 dark:bg-[#370617] text-[#DC2F02] dark:text-[#FFBA08] border border-[#E85D04]/30 shadow-sm hover:bg-[#E85D04] hover:text-white dark:hover:bg-[#E85D04] dark:hover:text-white transition cursor-pointer"
+                >
+                  <Phone className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onStartCall?.(conversation, 'video')}
+                  title={isOnline ? 'Start video call' : 'Video call (user offline)'}
+                  aria-label="Video call"
+                  className="p-2 rounded-xl bg-gradient-to-b from-[#FAA307] to-[#DC2F02] text-white shadow-[0_3px_8px_rgba(220,47,2,0.35),inset_0_1px_0_rgba(255,255,255,0.45)] hover:brightness-110 transition cursor-pointer"
+                >
+                  <Video className="w-4 h-4" />
+                </button>
+              </>
+            )}
+
+            {partner?.about && (
+              <p className="hidden lg:block text-xs font-medium text-[#6A040F] dark:text-[#FAA307] max-w-[220px] truncate bg-white/80 dark:bg-[#370617]/70 px-3.5 py-1.5 rounded-full shadow-[0_2px_6px_rgba(55,6,23,0.06),inset_0_1px_0_rgba(255,255,255,0.9)] dark:shadow-sm">
+                {partner.about}
+              </p>
+            )}
+          </div>
         )}
       </header>
 
