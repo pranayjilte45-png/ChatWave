@@ -6,6 +6,7 @@ import { startRingtone, stopRingtone } from '../utils/callAudio';
 import Sidebar from './Sidebar';
 import ChatWindow from './ChatWindow';
 import VideoCallModal from './VideoCallModal';
+import GroupCallModal from './GroupCallModal';
 
 const ICE_SERVERS = [
   { urls: 'stun:stun.l.google.com:19302' },
@@ -29,12 +30,21 @@ export default function ChatLayout() {
   const [aiTypingConvIds, setAiTypingConvIds] = useState(() => new Set());
   const [aiErrorByConv, setAiErrorByConv] = useState({});
 
-  // WebRTC Call State
-  const [callSession, setCallSession] = useState(null); // { status, callType, peer, conversationId, offer, notice }
+  // 1-to-1 WebRTC Call State
+  const [callSession, setCallSession] = useState(null);
   const [localStream, setLocalStream] = useState(null);
   const [remoteStream, setRemoteStream] = useState(null);
   const [isMuted, setIsMuted] = useState(false);
   const [isCameraOff, setIsCameraOff] = useState(false);
+
+  // Multi-User Group WebRTC Call State
+  const [activeGroupCalls, setActiveGroupCalls] = useState({}); // convId -> { active, callType, participantCount }
+  const [groupCallSession, setGroupCallSession] = useState(null); // { status, conversationId, groupName, callType, startedBy, notice }
+  const [groupParticipants, setGroupParticipants] = useState([]); // [{ id, name, email, avatar_url }]
+  const [groupLocalStream, setGroupLocalStream] = useState(null);
+  const [groupRemoteStreams, setGroupRemoteStreams] = useState({}); // userId -> MediaStream
+  const [isGroupMuted, setIsGroupMuted] = useState(false);
+  const [isGroupCameraOff, setIsGroupCameraOff] = useState(false);
 
   const activeConvIdRef = useRef(activeConversationId);
   activeConvIdRef.current = activeConversationId;
@@ -45,10 +55,18 @@ export default function ChatLayout() {
   const callSessionRef = useRef(callSession);
   callSessionRef.current = callSession;
 
+  const groupCallSessionRef = useRef(groupCallSession);
+  groupCallSessionRef.current = groupCallSession;
+
   const peerConnectionRef = useRef(null);
   const localStreamRef = useRef(null);
   const pendingCandidatesRef = useRef([]);
   const endNoticeTimerRef = useRef(null);
+
+  const groupPeersRef = useRef(new Map()); // remoteUserId -> RTCPeerConnection
+  const groupPendingCandsRef = useRef(new Map()); // remoteUserId -> RTCIceCandidateInit[]
+  const groupLocalStreamRef = useRef(null);
+  const groupEndTimerRef = useRef(null);
 
   const cleanupCallMedia = useCallback(() => {
     stopRingtone();
@@ -70,12 +88,31 @@ export default function ChatLayout() {
     setIsCameraOff(false);
   }, []);
 
+  const cleanupGroupCallMedia = useCallback(() => {
+    stopRingtone();
+    for (const pc of groupPeersRef.current.values()) {
+      pc.onicecandidate = null;
+      pc.ontrack = null;
+      pc.onconnectionstatechange = null;
+      pc.close();
+    }
+    groupPeersRef.current.clear();
+    groupPendingCandsRef.current.clear();
+    if (groupLocalStreamRef.current) {
+      groupLocalStreamRef.current.getTracks().forEach((t) => t.stop());
+      groupLocalStreamRef.current = null;
+    }
+    setGroupLocalStream(null);
+    setGroupRemoteStreams({});
+    setGroupParticipants([]);
+    setIsGroupMuted(false);
+    setIsGroupCameraOff(false);
+  }, []);
+
   const showEndedCallNotice = useCallback(
     (noticeText) => {
       cleanupCallMedia();
-      if (endNoticeTimerRef.current) {
-        clearTimeout(endNoticeTimerRef.current);
-      }
+      if (endNoticeTimerRef.current) clearTimeout(endNoticeTimerRef.current);
       setCallSession((prev) =>
         prev ? { ...prev, status: 'ended', notice: noticeText } : null
       );
@@ -86,14 +123,27 @@ export default function ChatLayout() {
     [cleanupCallMedia]
   );
 
+  const showEndedGroupNotice = useCallback(
+    (noticeText) => {
+      cleanupGroupCallMedia();
+      if (groupEndTimerRef.current) clearTimeout(groupEndTimerRef.current);
+      setGroupCallSession((prev) =>
+        prev ? { ...prev, status: 'ended', notice: noticeText } : null
+      );
+      groupEndTimerRef.current = setTimeout(() => {
+        setGroupCallSession(null);
+      }, 2000);
+    },
+    [cleanupGroupCallMedia]
+  );
+
   const createPeerConnection = useCallback(
     (targetUserId) => {
       const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
 
       pc.onicecandidate = (event) => {
         if (event.candidate) {
-          const socket = getSocket();
-          socket?.emit('call:ice-candidate', {
+          getSocket()?.emit('call:ice-candidate', {
             toUserId: targetUserId,
             candidate: event.candidate,
           });
@@ -129,7 +179,48 @@ export default function ChatLayout() {
     [showEndedCallNotice]
   );
 
-  const acquireUserMedia = async (callType) => {
+  const createGroupPeerConnection = useCallback((conversationId, remoteUser) => {
+    const remoteId = Number(remoteUser.id);
+    const existing = groupPeersRef.current.get(remoteId);
+    if (existing) {
+      existing.close();
+      groupPeersRef.current.delete(remoteId);
+    }
+
+    const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
+    const stream = groupLocalStreamRef.current;
+    if (stream) {
+      stream.getTracks().forEach((track) => pc.addTrack(track, stream));
+    }
+
+    pc.onicecandidate = (event) => {
+      if (event.candidate) {
+        getSocket()?.emit('group-call:signal', {
+          conversationId: Number(conversationId),
+          toUserId: remoteId,
+          signalType: 'ice-candidate',
+          candidate: event.candidate,
+        });
+      }
+    };
+
+    const remoteMedia = new MediaStream();
+    pc.ontrack = (event) => {
+      const targetStream = event.streams?.[0] || remoteMedia;
+      if (!event.streams?.[0] && event.track) {
+        remoteMedia.addTrack(event.track);
+      }
+      setGroupRemoteStreams((prev) => ({
+        ...prev,
+        [remoteId]: new MediaStream(targetStream.getTracks()),
+      }));
+    };
+
+    groupPeersRef.current.set(remoteId, pc);
+    return pc;
+  }, []);
+
+  const acquireUserMedia = async (callType, onFallbackAudioOnly) => {
     if (!navigator.mediaDevices?.getUserMedia) {
       throw new Error('Camera and microphone require HTTPS or localhost in this browser.');
     }
@@ -140,10 +231,9 @@ export default function ChatLayout() {
       });
     } catch (err) {
       if (callType === 'video') {
-        // Fallback to audio-only if user has mic but no camera
         try {
           const audioOnly = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
-          setIsCameraOff(true);
+          onFallbackAudioOnly?.();
           return audioOnly;
         } catch {
           throw err;
@@ -177,7 +267,7 @@ export default function ChatLayout() {
         prev.map((c) => (c.id === conversationId ? { ...c, unread_count: 0 } : c))
       );
     } catch {
-      // Non-fatal; next fetch or socket event will sync
+      // Non-fatal
     }
   }, []);
 
@@ -201,24 +291,18 @@ export default function ChatLayout() {
     }
   }, []);
 
-  // Connect Socket.IO and listen for real-time events + WebRTC signaling
   useEffect(() => {
     if (!token || !user?.id) return;
 
     const socket = connectSocket(token);
 
-    const handleOnlineUsers = (ids) => {
-      setOnlineUserIds(new Set(ids.map(Number)));
-    };
-
-    const handleUserOnline = ({ userId }) => {
+    const handleOnlineUsers = (ids) => setOnlineUserIds(new Set(ids.map(Number)));
+    const handleUserOnline = ({ userId }) =>
       setOnlineUserIds((prev) => {
         const next = new Set(prev);
         next.add(Number(userId));
         return next;
       });
-    };
-
     const handleUserOffline = ({ userId, lastSeen }) => {
       setOnlineUserIds((prev) => {
         const next = new Set(prev);
@@ -256,9 +340,7 @@ export default function ChatLayout() {
     const handleConversationCreated = ({ conversation }) => {
       if (!conversation) return;
       setConversations((prev) => {
-        if (prev.some((c) => Number(c.id) === Number(conversation.id))) {
-          return prev;
-        }
+        if (prev.some((c) => Number(c.id) === Number(conversation.id))) return prev;
         return [conversation, ...prev];
       });
     };
@@ -277,9 +359,7 @@ export default function ChatLayout() {
 
       setMessagesByConv((prev) => {
         const existing = prev[convId] || [];
-        if (existing.some((m) => Number(m.id) === Number(message.id))) {
-          return prev;
-        }
+        if (existing.some((m) => Number(m.id) === Number(message.id))) return prev;
         return {
           ...prev,
           [convId]: [
@@ -300,26 +380,26 @@ export default function ChatLayout() {
             fetchConversations();
             return prev;
           }
-          const newConv = {
-            ...conversation,
-            last_message: message,
-            unread_count: !isCurrentUserSender && !isActiveChat ? 1 : 0,
-          };
-          return [newConv, ...prev];
+          return [
+            {
+              ...conversation,
+              last_message: message,
+              unread_count: !isCurrentUserSender && !isActiveChat ? 1 : 0,
+            },
+            ...prev,
+          ];
         }
 
         const current = prev[idx];
         const nextUnread =
           isCurrentUserSender || isActiveChat ? 0 : Number(current.unread_count || 0) + 1;
-
         const updatedConv = {
           ...current,
           updated_at: message.created_at,
           last_message: message,
           unread_count: nextUnread,
         };
-        const rest = prev.filter((_, i) => i !== idx);
-        return [updatedConv, ...rest];
+        return [updatedConv, ...prev.filter((_, i) => i !== idx)];
       });
     };
 
@@ -334,9 +414,7 @@ export default function ChatLayout() {
           ...prev,
           [convId]: existing.map((m) => {
             if (Number(m.sender_id) === Number(userIdRef.current)) {
-              if (!idSet || idSet.has(Number(m.id))) {
-                return { ...m, status: 'read' };
-              }
+              if (!idSet || idSet.has(Number(m.id))) return { ...m, status: 'read' };
             }
             return m;
           }),
@@ -350,10 +428,7 @@ export default function ChatLayout() {
             c.last_message &&
             Number(c.last_message.sender_id) === Number(userIdRef.current)
           ) {
-            return {
-              ...c,
-              last_message: { ...c.last_message, status: 'read' },
-            };
+            return { ...c, last_message: { ...c.last_message, status: 'read' } };
           }
           return c;
         })
@@ -379,16 +454,18 @@ export default function ChatLayout() {
     };
 
     const handleAiError = ({ conversationId, message }) => {
-      const convId = Number(conversationId);
       setAiErrorByConv((prev) => ({
         ...prev,
-        [convId]: message || "Pranay's AI could not reply right now.",
+        [Number(conversationId)]: message || "Pranay's AI could not reply right now.",
       }));
     };
 
-    // WebRTC Call Signaling Listeners
+    // 1-to-1 Call Signaling
     const handleCallIncoming = ({ fromUser, conversationId, callType, offer }) => {
-      if (callSessionRef.current && callSessionRef.current.status !== 'ended') {
+      if (
+        (callSessionRef.current && callSessionRef.current.status !== 'ended') ||
+        (groupCallSessionRef.current && groupCallSessionRef.current.status === 'active')
+      ) {
         socket.emit('call:reject', {
           toUserId: fromUser.id,
           conversationId,
@@ -396,9 +473,7 @@ export default function ChatLayout() {
         });
         return;
       }
-      if (endNoticeTimerRef.current) {
-        clearTimeout(endNoticeTimerRef.current);
-      }
+      if (endNoticeTimerRef.current) clearTimeout(endNoticeTimerRef.current);
       pendingCandidatesRef.current = [];
       setCallSession({
         status: 'incoming',
@@ -414,7 +489,6 @@ export default function ChatLayout() {
       const pc = peerConnectionRef.current;
       const current = callSessionRef.current;
       if (!pc || !current || Number(current.peer?.id) !== Number(fromUserId)) return;
-
       try {
         stopRingtone();
         await pc.setRemoteDescription(new RTCSessionDescription(answer));
@@ -431,7 +505,6 @@ export default function ChatLayout() {
     const handleIceCandidate = async ({ fromUserId, candidate }) => {
       const current = callSessionRef.current;
       if (!current || Number(current.peer?.id) !== Number(fromUserId) || !candidate) return;
-
       const pc = peerConnectionRef.current;
       if (pc && pc.remoteDescription) {
         await pc.addIceCandidate(new RTCIceCandidate(candidate)).catch(() => {});
@@ -458,6 +531,154 @@ export default function ChatLayout() {
       showEndedCallNotice('Call ended.');
     };
 
+    // Multi-User Group Call Signaling
+    const handleGroupCallState = (payload) => {
+      setActiveGroupCalls((prev) => ({
+        ...prev,
+        [Number(payload.conversationId)]: payload.active ? payload : undefined,
+      }));
+    };
+
+    const handleGroupCallIncoming = ({ conversationId, groupName, callType, startedBy }) => {
+      if (
+        (groupCallSessionRef.current && groupCallSessionRef.current.status !== 'ended') ||
+        (callSessionRef.current && callSessionRef.current.status !== 'ended')
+      ) {
+        return;
+      }
+      if (groupEndTimerRef.current) clearTimeout(groupEndTimerRef.current);
+      setGroupCallSession({
+        status: 'incoming',
+        conversationId: Number(conversationId),
+        groupName,
+        callType: callType === 'audio' ? 'audio' : 'video',
+        startedBy,
+      });
+      startRingtone('incoming');
+    };
+
+    const handleGroupParticipants = async ({ conversationId, participants }) => {
+      const current = groupCallSessionRef.current;
+      if (!current || Number(current.conversationId) !== Number(conversationId)) return;
+
+      const others = (participants || []).filter((p) => Number(p.id) !== Number(userIdRef.current));
+      setGroupParticipants(others);
+
+      for (const remoteUser of others) {
+        try {
+          const pc = createGroupPeerConnection(conversationId, remoteUser);
+          const offer = await pc.createOffer();
+          await pc.setLocalDescription(offer);
+          socket.emit('group-call:signal', {
+            conversationId: Number(conversationId),
+            toUserId: remoteUser.id,
+            signalType: 'offer',
+            offer,
+          });
+        } catch {
+          // Non-fatal; individual peer failure won't break other participants
+        }
+      }
+    };
+
+    const handleGroupUserJoined = ({ conversationId, user: joinedUser }) => {
+      const current = groupCallSessionRef.current;
+      if (
+        !current ||
+        current.status !== 'active' ||
+        Number(current.conversationId) !== Number(conversationId) ||
+        Number(joinedUser.id) === Number(userIdRef.current)
+      ) {
+        return;
+      }
+      setGroupParticipants((prev) =>
+        prev.some((p) => Number(p.id) === Number(joinedUser.id)) ? prev : [...prev, joinedUser]
+      );
+    };
+
+    const handleGroupSignal = async ({
+      conversationId,
+      fromUser,
+      signalType,
+      offer,
+      answer,
+      candidate,
+    }) => {
+      const current = groupCallSessionRef.current;
+      if (
+        !current ||
+        current.status !== 'active' ||
+        Number(current.conversationId) !== Number(conversationId) ||
+        !fromUser
+      ) {
+        return;
+      }
+
+      const fromId = Number(fromUser.id);
+      if (signalType === 'offer' && offer) {
+        setGroupParticipants((prev) =>
+          prev.some((p) => Number(p.id) === fromId) ? prev : [...prev, fromUser]
+        );
+        const pc = createGroupPeerConnection(conversationId, fromUser);
+        await pc.setRemoteDescription(new RTCSessionDescription(offer));
+        const buffered = groupPendingCandsRef.current.get(fromId) || [];
+        while (buffered.length > 0) {
+          await pc.addIceCandidate(new RTCIceCandidate(buffered.shift())).catch(() => {});
+        }
+        const ans = await pc.createAnswer();
+        await pc.setLocalDescription(ans);
+        socket.emit('group-call:signal', {
+          conversationId: Number(conversationId),
+          toUserId: fromId,
+          signalType: 'answer',
+          answer: ans,
+        });
+      } else if (signalType === 'answer' && answer) {
+        const pc = groupPeersRef.current.get(fromId);
+        if (!pc) return;
+        await pc.setRemoteDescription(new RTCSessionDescription(answer));
+        const buffered = groupPendingCandsRef.current.get(fromId) || [];
+        while (buffered.length > 0) {
+          await pc.addIceCandidate(new RTCIceCandidate(buffered.shift())).catch(() => {});
+        }
+      } else if (signalType === 'ice-candidate' && candidate) {
+        const pc = groupPeersRef.current.get(fromId);
+        if (pc && pc.remoteDescription) {
+          await pc.addIceCandidate(new RTCIceCandidate(candidate)).catch(() => {});
+        } else {
+          const list = groupPendingCandsRef.current.get(fromId) || [];
+          list.push(candidate);
+          groupPendingCandsRef.current.set(fromId, list);
+        }
+      }
+    };
+
+    const handleGroupUserLeft = ({ conversationId, userId: leftId }) => {
+      const current = groupCallSessionRef.current;
+      if (!current || Number(current.conversationId) !== Number(conversationId)) return;
+
+      const pc = groupPeersRef.current.get(Number(leftId));
+      if (pc) {
+        pc.close();
+        groupPeersRef.current.delete(Number(leftId));
+      }
+      groupPendingCandsRef.current.delete(Number(leftId));
+      setGroupParticipants((prev) => prev.filter((p) => Number(p.id) !== Number(leftId)));
+      setGroupRemoteStreams((prev) => {
+        const copy = { ...prev };
+        delete copy[Number(leftId)];
+        return copy;
+      });
+    };
+
+    const handleGroupCallEnded = ({ conversationId }) => {
+      const current = groupCallSessionRef.current;
+      if (current && Number(current.conversationId) === Number(conversationId) && current.status === 'incoming') {
+        stopRingtone();
+        setGroupCallSession(null);
+      }
+    };
+
     socket.on('online_users', handleOnlineUsers);
     socket.on('user_online', handleUserOnline);
     socket.on('user_offline', handleUserOffline);
@@ -474,9 +695,17 @@ export default function ChatLayout() {
     socket.on('call:rejected', handleCallRejected);
     socket.on('call:unavailable', handleCallUnavailable);
     socket.on('call:ended', handleCallEnded);
+    socket.on('group-call:state', handleGroupCallState);
+    socket.on('group-call:incoming', handleGroupCallIncoming);
+    socket.on('group-call:participants', handleGroupParticipants);
+    socket.on('group-call:user-joined', handleGroupUserJoined);
+    socket.on('group-call:signal', handleGroupSignal);
+    socket.on('group-call:user-left', handleGroupUserLeft);
+    socket.on('group-call:ended', handleGroupCallEnded);
 
     return () => {
       cleanupCallMedia();
+      cleanupGroupCallMedia();
       socket.off('online_users', handleOnlineUsers);
       socket.off('user_online', handleUserOnline);
       socket.off('user_offline', handleUserOffline);
@@ -493,6 +722,13 @@ export default function ChatLayout() {
       socket.off('call:rejected', handleCallRejected);
       socket.off('call:unavailable', handleCallUnavailable);
       socket.off('call:ended', handleCallEnded);
+      socket.off('group-call:state', handleGroupCallState);
+      socket.off('group-call:incoming', handleGroupCallIncoming);
+      socket.off('group-call:participants', handleGroupParticipants);
+      socket.off('group-call:user-joined', handleGroupUserJoined);
+      socket.off('group-call:signal', handleGroupSignal);
+      socket.off('group-call:user-left', handleGroupUserLeft);
+      socket.off('group-call:ended', handleGroupCallEnded);
       disconnectSocket();
     };
   }, [
@@ -501,16 +737,16 @@ export default function ChatLayout() {
     fetchConversations,
     markConversationRead,
     cleanupCallMedia,
+    cleanupGroupCallMedia,
     showEndedCallNotice,
+    createGroupPeerConnection,
   ]);
 
   const handleStartCall = async (conversation, callType = 'video') => {
     const partner = conversation?.partner;
     if (!partner || conversation.is_group || partner.email === 'ai@chatwave.bot') return;
 
-    if (endNoticeTimerRef.current) {
-      clearTimeout(endNoticeTimerRef.current);
-    }
+    if (endNoticeTimerRef.current) clearTimeout(endNoticeTimerRef.current);
     cleanupCallMedia();
 
     setCallSession({
@@ -521,7 +757,7 @@ export default function ChatLayout() {
     });
 
     try {
-      const stream = await acquireUserMedia(callType);
+      const stream = await acquireUserMedia(callType, () => setIsCameraOff(true));
       localStreamRef.current = stream;
       setLocalStream(stream);
 
@@ -531,8 +767,7 @@ export default function ChatLayout() {
       const offer = await pc.createOffer();
       await pc.setLocalDescription(offer);
 
-      const socket = getSocket();
-      socket?.emit('call:offer', {
+      getSocket()?.emit('call:offer', {
         toUserId: partner.id,
         conversationId: conversation.id,
         callType,
@@ -552,7 +787,7 @@ export default function ChatLayout() {
     setCallSession((prev) => (prev ? { ...prev, status: 'connecting' } : null));
 
     try {
-      const stream = await acquireUserMedia(current.callType);
+      const stream = await acquireUserMedia(current.callType, () => setIsCameraOff(true));
       localStreamRef.current = stream;
       setLocalStream(stream);
 
@@ -568,8 +803,7 @@ export default function ChatLayout() {
       const answer = await pc.createAnswer();
       await pc.setLocalDescription(answer);
 
-      const socket = getSocket();
-      socket?.emit('call:answer', {
+      getSocket()?.emit('call:answer', {
         toUserId: current.peer.id,
         conversationId: current.conversationId,
         answer,
@@ -577,8 +811,7 @@ export default function ChatLayout() {
 
       setCallSession((prev) => (prev ? { ...prev, status: 'connected' } : null));
     } catch (err) {
-      const socket = getSocket();
-      socket?.emit('call:reject', {
+      getSocket()?.emit('call:reject', {
         toUserId: current.peer.id,
         conversationId: current.conversationId,
         reason: 'Could not access camera/microphone.',
@@ -590,8 +823,7 @@ export default function ChatLayout() {
   const handleRejectCall = () => {
     const current = callSessionRef.current;
     if (!current) return;
-    const socket = getSocket();
-    socket?.emit('call:reject', {
+    getSocket()?.emit('call:reject', {
       toUserId: current.peer.id,
       conversationId: current.conversationId,
       reason: 'Call declined.',
@@ -603,8 +835,7 @@ export default function ChatLayout() {
   const handleEndCall = () => {
     const current = callSessionRef.current;
     if (current?.peer?.id) {
-      const socket = getSocket();
-      socket?.emit('call:end', {
+      getSocket()?.emit('call:end', {
         toUserId: current.peer.id,
         conversationId: current.conversationId,
       });
@@ -633,6 +864,97 @@ export default function ChatLayout() {
     setIsCameraOff(nextOff);
   };
 
+  // Multi-User Group Call Handlers
+  const handleStartGroupCall = async (conversation, callType = 'video') => {
+    if (!conversation?.is_group) return;
+    if (groupEndTimerRef.current) clearTimeout(groupEndTimerRef.current);
+    cleanupGroupCallMedia();
+
+    setGroupCallSession({
+      status: 'active',
+      conversationId: conversation.id,
+      groupName: conversation.group_name,
+      callType,
+    });
+
+    try {
+      const stream = await acquireUserMedia(callType, () => setIsGroupCameraOff(true));
+      groupLocalStreamRef.current = stream;
+      setGroupLocalStream(stream);
+      getSocket()?.emit('group-call:start', {
+        conversationId: conversation.id,
+        callType,
+      });
+    } catch (err) {
+      showEndedGroupNotice(err?.message || 'Could not access camera/microphone.');
+    }
+  };
+
+  const handleJoinGroupCall = async (conversationOrId, callTypeOverride) => {
+    const target = groupCallSessionRef.current;
+    const conversationId =
+      typeof conversationOrId === 'object' ? conversationOrId.id : conversationOrId || target?.conversationId;
+    const groupName =
+      typeof conversationOrId === 'object'
+        ? conversationOrId.group_name
+        : target?.groupName || 'Group Call';
+    const callType = callTypeOverride || target?.callType || 'video';
+
+    if (!conversationId) return;
+    if (groupEndTimerRef.current) clearTimeout(groupEndTimerRef.current);
+    cleanupGroupCallMedia();
+
+    setGroupCallSession({
+      status: 'active',
+      conversationId: Number(conversationId),
+      groupName,
+      callType,
+    });
+
+    try {
+      const stream = await acquireUserMedia(callType, () => setIsGroupCameraOff(true));
+      groupLocalStreamRef.current = stream;
+      setGroupLocalStream(stream);
+      getSocket()?.emit('group-call:join', { conversationId: Number(conversationId) });
+    } catch (err) {
+      showEndedGroupNotice(err?.message || 'Could not access camera/microphone.');
+    }
+  };
+
+  const handleLeaveGroupCall = () => {
+    const current = groupCallSessionRef.current;
+    if (current?.conversationId) {
+      getSocket()?.emit('group-call:leave', { conversationId: current.conversationId });
+    }
+    cleanupGroupCallMedia();
+    setGroupCallSession(null);
+  };
+
+  const handleDismissGroupIncoming = () => {
+    stopRingtone();
+    setGroupCallSession(null);
+  };
+
+  const handleToggleGroupMute = () => {
+    const stream = groupLocalStreamRef.current;
+    if (!stream) return;
+    const nextMuted = !isGroupMuted;
+    stream.getAudioTracks().forEach((track) => {
+      track.enabled = !nextMuted;
+    });
+    setIsGroupMuted(nextMuted);
+  };
+
+  const handleToggleGroupCamera = () => {
+    const stream = groupLocalStreamRef.current;
+    if (!stream) return;
+    const nextOff = !isGroupCameraOff;
+    stream.getVideoTracks().forEach((track) => {
+      track.enabled = !nextOff;
+    });
+    setIsGroupCameraOff(nextOff);
+  };
+
   const handleSelectConversation = (conv) => {
     setActiveConversationId(conv.id);
     fetchMessages(conv.id);
@@ -642,8 +964,7 @@ export default function ChatLayout() {
     const res = await apiClient.post('/conversations', { recipientId: targetUser.id });
     const conv = res.data.conversation;
     setConversations((prev) => {
-      const exists = prev.some((c) => Number(c.id) === Number(conv.id));
-      if (exists) return prev;
+      if (prev.some((c) => Number(c.id) === Number(conv.id))) return prev;
       return [conv, ...prev];
     });
     setActiveConversationId(conv.id);
@@ -654,8 +975,7 @@ export default function ChatLayout() {
     const res = await apiClient.post('/conversations/ai');
     const conv = res.data.conversation;
     setConversations((prev) => {
-      const exists = prev.some((c) => Number(c.id) === Number(conv.id));
-      if (exists) return prev;
+      if (prev.some((c) => Number(c.id) === Number(conv.id))) return prev;
       return [conv, ...prev];
     });
     setActiveConversationId(conv.id);
@@ -666,8 +986,7 @@ export default function ChatLayout() {
     const res = await apiClient.post('/conversations/group', { name, description, memberIds });
     const conv = res.data.conversation;
     setConversations((prev) => {
-      const exists = prev.some((c) => Number(c.id) === Number(conv.id));
-      if (exists) return prev;
+      if (prev.some((c) => Number(c.id) === Number(conv.id))) return prev;
       return [conv, ...prev];
     });
     setActiveConversationId(conv.id);
@@ -691,13 +1010,8 @@ export default function ChatLayout() {
 
       setMessagesByConv((prev) => {
         const existing = prev[conversationId] || [];
-        if (existing.some((m) => Number(m.id) === Number(createdMessage.id))) {
-          return prev;
-        }
-        return {
-          ...prev,
-          [conversationId]: [...existing, createdMessage],
-        };
+        if (existing.some((m) => Number(m.id) === Number(createdMessage.id))) return prev;
+        return { ...prev, [conversationId]: [...existing, createdMessage] };
       });
 
       setConversations((prev) => {
@@ -709,8 +1023,7 @@ export default function ChatLayout() {
           last_message: createdMessage,
           unread_count: 0,
         };
-        const rest = prev.filter((_, i) => i !== idx);
-        return [updated, ...rest];
+        return [updated, ...prev.filter((_, i) => i !== idx)];
       });
     } catch (err) {
       throw new Error(getErrorMessage(err, 'Failed to send message.'));
@@ -724,7 +1037,6 @@ export default function ChatLayout() {
   return (
     <div className="h-screen w-screen stage-bg flex items-center justify-center overflow-hidden">
       <div className="w-full h-full xl:max-w-[1600px] xl:h-[calc(100vh-32px)] xl:rounded-3xl xl:border xl:border-[#F48C06]/30 dark:xl:border-[#6A040F] xl:shadow-[0_28px_70px_-15px_rgba(55,6,23,0.38),inset_0_1px_0_rgba(255,255,255,0.85)] dark:xl:shadow-[0_28px_70px_-15px_rgba(0,0,0,0.85),inset_0_1px_0_rgba(255,186,8,0.14)] flex overflow-hidden bg-[#fdf8f2] dark:bg-[#080a22]">
-        {/* Left Sidebar: hidden on mobile when a chat is active */}
         <div
           className={`${
             activeConversation ? 'hidden md:flex' : 'flex'
@@ -742,10 +1054,10 @@ export default function ChatLayout() {
             onCreateGroup={handleCreateGroup}
             onlineUserIds={onlineUserIds}
             aiTypingConvIds={aiTypingConvIds}
+            activeGroupCalls={activeGroupCalls}
           />
         </div>
 
-        {/* Right Chat Window: hidden on mobile when no chat is active */}
         <div
           className={`${
             activeConversation ? 'flex' : 'hidden md:flex'
@@ -763,6 +1075,11 @@ export default function ChatLayout() {
             onAddGroupMembers={handleAddGroupMembers}
             onStartAiChat={handleStartAiChat}
             onStartCall={handleStartCall}
+            onStartGroupCall={handleStartGroupCall}
+            onJoinGroupCall={handleJoinGroupCall}
+            activeGroupCallState={
+              activeConversationId ? activeGroupCalls[Number(activeConversationId)] : null
+            }
             onBack={() => setActiveConversationId(null)}
             onlineUserIds={onlineUserIds}
             isAiTyping={Boolean(
@@ -788,6 +1105,21 @@ export default function ChatLayout() {
           if (endNoticeTimerRef.current) clearTimeout(endNoticeTimerRef.current);
           setCallSession(null);
         }}
+      />
+
+      <GroupCallModal
+        groupCallSession={groupCallSession}
+        currentUser={user}
+        localStream={groupLocalStream}
+        remoteStreams={groupRemoteStreams}
+        participants={groupParticipants}
+        isMuted={isGroupMuted}
+        isCameraOff={isGroupCameraOff}
+        onJoin={() => handleJoinGroupCall(groupCallSession?.conversationId)}
+        onDismissIncoming={handleDismissGroupIncoming}
+        onLeave={handleLeaveGroupCall}
+        onToggleMute={handleToggleGroupMute}
+        onToggleCamera={handleToggleGroupCamera}
       />
     </div>
   );

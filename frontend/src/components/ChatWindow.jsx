@@ -36,6 +36,9 @@ export default function ChatWindow({
   onAddGroupMembers,
   onStartAiChat,
   onStartCall,
+  onStartGroupCall,
+  onJoinGroupCall,
+  activeGroupCallState,
   onBack,
   onlineUserIds,
   isAiTyping,
@@ -239,16 +242,50 @@ export default function ChatWindow({
         </div>
 
         {isGroup ? (
-          <button
-            type="button"
-            onClick={() => setGroupInfoOpen(true)}
-            title="Group info & add members"
-            aria-label="Group info"
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/85 dark:bg-[#370617] text-xs font-bold text-[#DC2F02] dark:text-[#FFBA08] border border-[#E85D04]/30 shadow-sm hover:brightness-95 transition cursor-pointer"
-          >
-            <Info className="w-4 h-4" />
-            <span className="hidden sm:inline">Group Info</span>
-          </button>
+          <div className="flex items-center gap-1.5">
+            {activeGroupCallState?.active ? (
+              <button
+                type="button"
+                onClick={() => onJoinGroupCall?.(conversation, activeGroupCallState.callType)}
+                className="px-3 py-1.5 rounded-full bg-[#25d366] hover:bg-[#1ea952] text-white text-xs font-extrabold inline-flex items-center gap-1.5 shadow-[0_3px_10px_rgba(37,211,102,0.45)] animate-pulse cursor-pointer"
+              >
+                <Video className="w-3.5 h-3.5" />
+                <span>Join Call ({activeGroupCallState.participantCount})</span>
+              </button>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  onClick={() => onStartGroupCall?.(conversation, 'audio')}
+                  title="Start group voice call"
+                  aria-label="Start group voice call"
+                  className="p-2 rounded-xl bg-white/85 dark:bg-[#370617] text-[#DC2F02] dark:text-[#FFBA08] border border-[#E85D04]/30 shadow-sm hover:bg-[#E85D04] hover:text-white transition cursor-pointer"
+                >
+                  <Phone className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onStartGroupCall?.(conversation, 'video')}
+                  title="Start group video call"
+                  aria-label="Start group video call"
+                  className="p-2 rounded-xl bg-gradient-to-b from-[#FAA307] to-[#DC2F02] text-white shadow-[0_3px_8px_rgba(220,47,2,0.35),inset_0_1px_0_rgba(255,255,255,0.45)] hover:brightness-110 transition cursor-pointer"
+                >
+                  <Video className="w-4 h-4" />
+                </button>
+              </>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setGroupInfoOpen(true)}
+              title="Group info & add members"
+              aria-label="Group info"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/85 dark:bg-[#370617] text-xs font-bold text-[#DC2F02] dark:text-[#FFBA08] border border-[#E85D04]/30 shadow-sm hover:brightness-95 transition cursor-pointer"
+            >
+              <Info className="w-4 h-4" />
+              <span className="hidden sm:inline">Group Info</span>
+            </button>
+          </div>
         ) : (
           <div className="flex items-center gap-2">
             {!isAi && (

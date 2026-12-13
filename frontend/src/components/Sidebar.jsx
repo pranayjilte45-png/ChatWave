@@ -37,6 +37,7 @@ export default function Sidebar({
   onCreateGroup,
   onlineUserIds,
   aiTypingConvIds,
+  activeGroupCalls,
 }) {
   const { user, logout } = useAuth();
   const { isDark, toggleTheme } = useTheme();
@@ -317,6 +318,11 @@ export default function Sidebar({
                           {isGroup && (
                             <span className="px-1.5 py-0.5 rounded-md bg-[#fff1d2] dark:bg-[#370617] text-[9px] font-extrabold uppercase tracking-wider text-[#DC2F02] dark:text-[#FFBA08] shrink-0">
                               Group
+                            </span>
+                          )}
+                          {isGroup && activeGroupCalls?.[conv.id]?.active && (
+                            <span className="px-1.5 py-0.5 rounded-md bg-[#25d366] text-[9px] font-extrabold uppercase tracking-wider text-white animate-pulse shrink-0">
+                              Live Call
                             </span>
                           )}
                           {isAi && (
