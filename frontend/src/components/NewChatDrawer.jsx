@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { ArrowLeft, Loader2, Search, UserPlus, X } from 'lucide-react';
+import { ArrowLeft, Loader2, Lock, Search, UserPlus, X } from 'lucide-react';
 import apiClient, { getErrorMessage } from '../api/client';
 import Avatar from './Avatar';
 
@@ -13,27 +13,35 @@ export default function NewChatDrawer({ open, onClose, onSelectUser, onlineUserI
   useEffect(() => {
     if (!open) return;
 
+    const trimmed = query.trim();
+    if (!trimmed) {
+      setUsers([]);
+      setLoading(false);
+      setError('');
+      return;
+    }
+
     let active = true;
     const timer = setTimeout(async () => {
       setLoading(true);
       setError('');
       try {
         const res = await apiClient.get('/users', {
-          params: query.trim() ? { search: query.trim() } : {},
+          params: { search: trimmed },
         });
         if (active) {
           setUsers(res.data.users || []);
         }
       } catch (err) {
         if (active) {
-          setError(getErrorMessage(err, 'Failed to load registered users.'));
+          setError(getErrorMessage(err, 'Failed to look up user.'));
         }
       } finally {
         if (active) {
           setLoading(false);
         }
       }
-    }, 200);
+    }, 250);
 
     return () => {
       active = false;
@@ -81,7 +89,7 @@ export default function NewChatDrawer({ open, onClose, onSelectUser, onlineUserI
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search registered users by name or email"
+            placeholder="Enter exact email / Gmail (e.g. friend@gmail.com)"
             autoFocus
             className="w-full bg-transparent pl-3 pr-7 py-1 text-sm text-[#03071E] dark:text-[#fff8ef] placeholder-[#8e6f68] dark:placeholder-[#9e8480] outline-none"
           />
@@ -100,8 +108,9 @@ export default function NewChatDrawer({ open, onClose, onSelectUser, onlineUserI
 
       {/* Users list */}
       <div className="flex-1 overflow-y-auto">
-        <p className="px-5 py-2.5 text-xs font-bold uppercase tracking-wider text-[#DC2F02] dark:text-[#FFBA08]">
-          Registered Users
+        <p className="px-5 py-2.5 text-xs font-bold uppercase tracking-wider text-[#DC2F02] dark:text-[#FFBA08] flex items-center gap-1.5">
+          <Lock className="w-3.5 h-3.5" />
+          Private Lookup by Exact Email
         </p>
 
         {error && (
@@ -113,14 +122,25 @@ export default function NewChatDrawer({ open, onClose, onSelectUser, onlineUserI
         {loading ? (
           <div className="flex items-center justify-center py-12 text-[#667781] dark:text-[#8696a0] gap-2 text-sm">
             <Loader2 className="w-5 h-5 animate-spin text-[#E85D04]" />
-            Loading users...
+            Looking up email...
           </div>
         ) : users.length === 0 ? (
           <div className="px-6 py-12 text-center text-sm text-[#667781] dark:text-[#8696a0]">
             <UserPlus className="w-10 h-10 mx-auto mb-2.5 opacity-40" />
-            {query.trim()
-              ? `No users matching "${query.trim()}".`
-              : 'No other registered users yet. Register a second account to start chatting!'}
+            {query.trim() ? (
+              <p>
+                No account found for exact email <strong className="text-[#DC2F02] dark:text-[#FFBA08]">&ldquo;{query.trim()}&rdquo;</strong>.
+              </p>
+            ) : (
+              <div className="space-y-1.5">
+                <p className="font-bold text-[#03071E] dark:text-[#fff8ef]">
+                  Registered Users Are Private
+                </p>
+                <p className="text-xs leading-relaxed">
+                  No one can browse the user list. Enter a person&apos;s exact registered email / Gmail above to start a chat.
+                </p>
+              </div>
+            )}
           </div>
         ) : (
           <ul className="divide-y divide-[#f2e4d5] dark:divide-[#241630]">

@@ -22,14 +22,16 @@ export default function NewGroupDrawer({ open, onClose, onCreateGroup, onlineUse
       setError('');
       try {
         const res = await apiClient.get('/users', {
-          params: query.trim() ? { search: query.trim() } : {},
+          params: query.trim()
+            ? { scope: 'contacts', search: query.trim() }
+            : { scope: 'contacts' },
         });
         if (active) {
           setUsers(res.data.users || []);
         }
       } catch (err) {
         if (active) {
-          setError(getErrorMessage(err, 'Failed to load registered users.'));
+          setError(getErrorMessage(err, 'Failed to load contacts.'));
         }
       } finally {
         if (active) {
@@ -170,7 +172,7 @@ export default function NewGroupDrawer({ open, onClose, onCreateGroup, onlineUse
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search users to add..."
+              placeholder="Search your contacts or enter exact email..."
               className="w-full bg-transparent pl-3 pr-7 py-1 text-sm text-[#03071E] dark:text-[#fff8ef] placeholder-[#8e6f68] dark:placeholder-[#9e8480] outline-none"
             />
             {query && (
@@ -202,7 +204,9 @@ export default function NewGroupDrawer({ open, onClose, onCreateGroup, onlineUse
           ) : users.length === 0 ? (
             <div className="px-6 py-10 text-center text-sm text-[#7a5850] dark:text-[#cbb5ad]">
               <Users className="w-10 h-10 mx-auto mb-2 opacity-40" />
-              No other registered users found.
+              {query.trim()
+                ? `No contact or exact email found for "${query.trim()}".`
+                : 'No contacts yet. Start a 1-to-1 chat or enter a friend’s exact email above.'}
             </div>
           ) : (
             <ul className="divide-y divide-[#f2e4d5] dark:divide-[#241630]">

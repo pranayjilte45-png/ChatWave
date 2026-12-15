@@ -124,7 +124,7 @@ export default function Sidebar({
           <button
             type="button"
             onClick={() => setNewChatOpen(true)}
-            title="New chat (browse registered users)"
+            title="New chat (find by exact email)"
             aria-label="New chat"
             className="p-2 rounded-xl bg-white/85 dark:bg-[#370617] hover:bg-[#E85D04] hover:text-white dark:hover:bg-[#E85D04] dark:hover:text-white shadow-[0_2px_6px_rgba(55,6,23,0.1),inset_0_1px_0_rgba(255,255,255,0.9)] dark:shadow-[0_2px_6px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,186,8,0.15)] transition cursor-pointer"
           >
