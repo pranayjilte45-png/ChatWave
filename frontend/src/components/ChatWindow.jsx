@@ -25,6 +25,7 @@ import Avatar from './Avatar';
 import CreatorBadge from './CreatorBadge';
 import GroupInfoDrawer from './GroupInfoDrawer';
 import GifPicker from './GifPicker';
+import { ScreenWatermark } from './ScreenSecurityGuard';
 
 export default function ChatWindow({
   conversation,
@@ -321,7 +322,8 @@ export default function ChatWindow({
       </header>
 
       {/* Messages Area */}
-      <div className="flex-1 overflow-y-auto chat-wallpaper px-3 sm:px-6 md:px-10 py-4">
+      <div className="relative flex-1 overflow-y-auto chat-wallpaper px-3 sm:px-6 md:px-10 py-4">
+        <ScreenWatermark user={user} />
         {loadingMessages ? (
           <div className="h-full flex flex-col items-center justify-center gap-2 text-sm text-[#7a5850] dark:text-[#cbb5ad]">
             <Loader2 className="w-6 h-6 animate-spin text-[#E85D04]" />
@@ -392,6 +394,7 @@ export default function ChatWindow({
                             src={msg.media_url}
                             alt={msg.content || 'Animated GIF'}
                             loading="lazy"
+                            draggable={false}
                             className="rounded-xl max-w-[230px] sm:max-w-[270px] max-h-[260px] w-full object-cover bg-black/15 shadow-sm"
                           />
                           {msg.content && (

@@ -40,6 +40,9 @@ function ParticipantTile({ participant, stream, isSelf, isVideoCall, isMuted, is
         autoPlay
         playsInline
         muted={isSelf}
+        disablePictureInPicture
+        controlsList="nodownload noplaybackrate"
+        onContextMenu={(e) => e.preventDefault()}
         className={`w-full h-full object-cover ${isSelf ? 'scale-x-[-1]' : ''} ${
           hasLiveVideo ? 'block' : 'hidden'
         }`}

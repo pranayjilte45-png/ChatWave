@@ -197,3 +197,44 @@
     0 20px 40px rgba(3, 7, 30, 0.35),
     inset 0 2px 6px rgba(255, 235, 180, 0.55);
 }
+
+/* Anti-Capture & Privacy Shield Protections */
+.anti-capture-surface {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.anti-capture-surface input,
+.anti-capture-surface textarea,
+.anti-capture-surface [contenteditable='true'] {
+  -webkit-user-select: text;
+  user-select: text;
+  -webkit-touch-callout: default;
+}
+
+.anti-capture-surface img,
+.anti-capture-surface video {
+  -webkit-user-drag: none;
+  user-drag: none;
+}
+
+@media print {
+  #root {
+    display: none !important;
+  }
+
+  body::before {
+    content: 'Printing and Save-as-PDF are disabled by ChatWave Security Shield.';
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 100vh;
+    padding: 2rem;
+    font-size: 1.25rem;
+    font-weight: 800;
+    color: #9d0208;
+    background: #fdf8f2;
+    text-align: center;
+  }
+}

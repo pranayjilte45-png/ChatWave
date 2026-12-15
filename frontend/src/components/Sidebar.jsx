@@ -10,6 +10,7 @@ import {
   MessageSquarePlus,
   Moon,
   Search,
+  ShieldCheck,
   Sparkles,
   Sun,
   Users,
@@ -24,6 +25,7 @@ import ProfileDrawer from './ProfileDrawer';
 import NewChatDrawer from './NewChatDrawer';
 import NewGroupDrawer from './NewGroupDrawer';
 import AdminModal from './AdminModal';
+import { SecurityStatusModal } from './ScreenSecurityGuard';
 
 export default function Sidebar({
   conversations,
@@ -48,6 +50,7 @@ export default function Sidebar({
   const [newChatOpen, setNewChatOpen] = useState(false);
   const [newGroupOpen, setNewGroupOpen] = useState(false);
   const [adminOpen, setAdminOpen] = useState(false);
+  const [securityInfoOpen, setSecurityInfoOpen] = useState(false);
 
   const filteredConversations = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -126,6 +129,16 @@ export default function Sidebar({
             className="p-2 rounded-xl bg-white/85 dark:bg-[#370617] hover:bg-[#E85D04] hover:text-white dark:hover:bg-[#E85D04] dark:hover:text-white shadow-[0_2px_6px_rgba(55,6,23,0.1),inset_0_1px_0_rgba(255,255,255,0.9)] dark:shadow-[0_2px_6px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,186,8,0.15)] transition cursor-pointer"
           >
             <MessageSquarePlus className="w-4 h-4" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setSecurityInfoOpen(true)}
+            title="Screen Privacy Shield Active"
+            aria-label="Screen Privacy Shield status"
+            className="p-2 rounded-xl bg-emerald-500/15 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-600 hover:text-white shadow-[0_2px_6px_rgba(16,185,129,0.2)] transition cursor-pointer"
+          >
+            <ShieldCheck className="w-4 h-4" />
           </button>
 
           <button
@@ -389,6 +402,10 @@ export default function Sidebar({
         onlineUserIds={onlineUserIds}
       />
       <AdminModal open={adminOpen} onClose={() => setAdminOpen(false)} />
+      <SecurityStatusModal
+        open={securityInfoOpen}
+        onClose={() => setSecurityInfoOpen(false)}
+      />
     </aside>
   );
 }

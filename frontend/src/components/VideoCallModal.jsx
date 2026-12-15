@@ -111,6 +111,9 @@ export default function VideoCallModal({
               ref={remoteVideoRef}
               autoPlay
               playsInline
+              disablePictureInPicture
+              controlsList="nodownload noplaybackrate"
+              onContextMenu={(e) => e.preventDefault()}
               className={`w-full h-full object-cover ${
                 isVideoCall && hasRemoteVideo ? 'block' : 'hidden'
               }`}
@@ -158,6 +161,9 @@ export default function VideoCallModal({
                 autoPlay
                 playsInline
                 muted
+                disablePictureInPicture
+                controlsList="nodownload noplaybackrate"
+                onContextMenu={(e) => e.preventDefault()}
                 className="w-full h-full object-cover scale-x-[-1]"
               />
             </div>
