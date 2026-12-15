@@ -435,6 +435,27 @@ export default function ChatLayout() {
       );
     };
 
+    const handleConversationCleared = ({ conversationId }) => {
+      const convId = Number(conversationId);
+      setMessagesByConv((prev) => {
+        if (!prev[convId]) return prev;
+        return { ...prev, [convId]: [] };
+      });
+      setConversations((prev) =>
+        prev.map((c) =>
+          Number(c.id) === convId
+            ? { ...c, last_message: null, unread_count: 0 }
+            : c
+        )
+      );
+      setAiErrorByConv((prev) => {
+        if (!prev[convId]) return prev;
+        const copy = { ...prev };
+        delete copy[convId];
+        return copy;
+      });
+    };
+
     const handleAiTyping = ({ conversationId, isTyping }) => {
       const convId = Number(conversationId);
       setAiTypingConvIds((prev) => {
@@ -687,6 +708,7 @@ export default function ChatLayout() {
     socket.on('conversation_updated', handleConversationUpdated);
     socket.on('new_message', handleNewMessage);
     socket.on('messages_read', handleMessagesRead);
+    socket.on('conversation_cleared', handleConversationCleared);
     socket.on('ai_typing', handleAiTyping);
     socket.on('ai_error', handleAiError);
     socket.on('call:incoming', handleCallIncoming);
@@ -714,6 +736,7 @@ export default function ChatLayout() {
       socket.off('conversation_updated', handleConversationUpdated);
       socket.off('new_message', handleNewMessage);
       socket.off('messages_read', handleMessagesRead);
+      socket.off('conversation_cleared', handleConversationCleared);
       socket.off('ai_typing', handleAiTyping);
       socket.off('ai_error', handleAiError);
       socket.off('call:incoming', handleCallIncoming);
