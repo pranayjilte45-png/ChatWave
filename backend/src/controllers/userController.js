@@ -10,45 +10,29 @@ export async function listUsers(req, res, next) {
     const search = String(req.query?.search || '').trim();
     const scope = String(req.query?.scope || '').trim().toLowerCase();
 
-    // Only allow exact email lookup globally so registered users stay private.
+    // Never return the full directory of registered users on empty search.
+    // Outside existing contacts, users can only be found by searching their name (>= 2 chars) or exact email.
     if (search) {
-      const normalizedEmail = search.toLowerCase();
-      if (normalizedEmail !== 'ai@chatwave.bot') {
-        const [exactRows] = await pool.execute(
-          `SELECT id, name, email, about, avatar_url, last_seen
-           FROM users
-           WHERE id != ? AND email != 'ai@chatwave.bot' AND LOWER(email) = ?
-           LIMIT 1`,
-          [currentUserId, normalizedEmail]
-        );
-        if (exactRows.length > 0 || scope !== 'contacts') {
-          return res.json({ users: exactRows });
-        }
-      } else if (scope !== 'contacts') {
+      if (search.length < 2) {
         return res.json({ users: [] });
       }
+      const normalizedEmail = search.toLowerCase();
+      const namePattern = `%${search}%`;
+      const [rows] = await pool.execute(
+        `SELECT id, name, email, about, avatar_url, last_seen
+         FROM users
+         WHERE id != ?
+           AND email != 'ai@chatwave.bot'
+           AND (name LIKE ? OR LOWER(email) = ?)
+         ORDER BY name ASC
+         LIMIT 25`,
+        [currentUserId, namePattern, normalizedEmail]
+      );
+      return res.json({ users: rows });
     }
 
-    // For group member selection, only return users the current user already chats with.
+    // For group member selection with empty query, only return users the current user already chats with.
     if (scope === 'contacts') {
-      if (search) {
-        const pattern = `%${search}%`;
-        const [contactMatches] = await pool.execute(
-          `SELECT DISTINCT u.id, u.name, u.email, u.about, u.avatar_url, u.last_seen
-           FROM users u
-           JOIN conversation_members cm_other ON cm_other.user_id = u.id
-           JOIN conversation_members cm_self ON cm_self.conversation_id = cm_other.conversation_id
-           WHERE cm_self.user_id = ?
-             AND u.id != ?
-             AND u.email != 'ai@chatwave.bot'
-             AND (u.name LIKE ? OR u.email LIKE ?)
-           ORDER BY u.name ASC
-           LIMIT 50`,
-          [currentUserId, currentUserId, pattern, pattern]
-        );
-        return res.json({ users: contactMatches });
-      }
-
       const [contacts] = await pool.execute(
         `SELECT DISTINCT u.id, u.name, u.email, u.about, u.avatar_url, u.last_seen
          FROM users u

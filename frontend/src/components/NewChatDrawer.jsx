@@ -14,7 +14,7 @@ export default function NewChatDrawer({ open, onClose, onSelectUser, onlineUserI
     if (!open) return;
 
     const trimmed = query.trim();
-    if (!trimmed) {
+    if (trimmed.length < 2) {
       setUsers([]);
       setLoading(false);
       setError('');
@@ -89,7 +89,7 @@ export default function NewChatDrawer({ open, onClose, onSelectUser, onlineUserI
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Enter exact email / Gmail (e.g. friend@gmail.com)"
+            placeholder="Search by name or exact email to find user..."
             autoFocus
             className="w-full bg-transparent pl-3 pr-7 py-1 text-sm text-[#03071E] dark:text-[#fff8ef] placeholder-[#8e6f68] dark:placeholder-[#9e8480] outline-none"
           />
@@ -110,7 +110,7 @@ export default function NewChatDrawer({ open, onClose, onSelectUser, onlineUserI
       <div className="flex-1 overflow-y-auto">
         <p className="px-5 py-2.5 text-xs font-bold uppercase tracking-wider text-[#DC2F02] dark:text-[#FFBA08] flex items-center gap-1.5">
           <Lock className="w-3.5 h-3.5" />
-          Private Lookup by Exact Email
+          Find User by Name
         </p>
 
         {error && (
@@ -122,22 +122,22 @@ export default function NewChatDrawer({ open, onClose, onSelectUser, onlineUserI
         {loading ? (
           <div className="flex items-center justify-center py-12 text-[#667781] dark:text-[#8696a0] gap-2 text-sm">
             <Loader2 className="w-5 h-5 animate-spin text-[#E85D04]" />
-            Looking up email...
+            Searching...
           </div>
         ) : users.length === 0 ? (
           <div className="px-6 py-12 text-center text-sm text-[#667781] dark:text-[#8696a0]">
             <UserPlus className="w-10 h-10 mx-auto mb-2.5 opacity-40" />
-            {query.trim() ? (
+            {query.trim().length >= 2 ? (
               <p>
-                No account found for exact email <strong className="text-[#DC2F02] dark:text-[#FFBA08]">&ldquo;{query.trim()}&rdquo;</strong>.
+                No user found matching <strong className="text-[#DC2F02] dark:text-[#FFBA08]">&ldquo;{query.trim()}&rdquo;</strong>.
               </p>
             ) : (
               <div className="space-y-1.5">
                 <p className="font-bold text-[#03071E] dark:text-[#fff8ef]">
-                  Registered Users Are Private
+                  Registered List Is Hidden
                 </p>
                 <p className="text-xs leading-relaxed">
-                  No one can browse the user list. Enter a person&apos;s exact registered email / Gmail above to start a chat.
+                  No one can see all registered users here. Type at least 2 letters of a person&apos;s name (or their exact email) above to view their ID and start a chat.
                 </p>
               </div>
             )}
@@ -167,10 +167,15 @@ export default function NewChatDrawer({ open, onClose, onSelectUser, onlineUserI
                         <p className="text-[15px] font-bold text-[#03071E] dark:text-[#fff8ef] truncate">
                           {u.name}
                         </p>
-                        {isStarting && <Loader2 className="w-4 h-4 animate-spin text-[#E85D04] shrink-0" />}
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <span className="px-1.5 py-0.5 rounded-md bg-[#fff3dc] dark:bg-[#370617] text-[#9D0208] dark:text-[#FFBA08] text-[10px] font-extrabold">
+                            ID #{u.id}
+                          </span>
+                          {isStarting && <Loader2 className="w-4 h-4 animate-spin text-[#E85D04]" />}
+                        </div>
                       </div>
                       <p className="text-xs text-[#7a5850] dark:text-[#cbb5ad] truncate mt-0.5">
-                        {u.about || u.email}
+                        {u.email}
                       </p>
                     </div>
                   </button>

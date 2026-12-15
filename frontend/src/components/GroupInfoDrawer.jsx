@@ -163,7 +163,7 @@ export default function GroupInfoDrawer({
                     type="text"
                     value={query}
                     onChange={(e) => setQuery(e.target.value)}
-                    placeholder="Search contacts or enter exact email..."
+                    placeholder="Search contacts or type name..."
                     className="w-full bg-transparent pl-2.5 py-1 text-sm text-[#03071E] dark:text-[#fff8ef] outline-none"
                   />
                 </div>
@@ -175,8 +175,8 @@ export default function GroupInfoDrawer({
                 ) : addableUsers.length === 0 ? (
                   <p className="text-xs text-center py-4 text-[#7a5850] dark:text-[#cbb5ad]">
                     {query.trim()
-                      ? `No addable contact or exact email found for "${query.trim()}".`
-                      : 'No other contacts to add. Type an exact email above to add someone new.'}
+                      ? `No addable user found matching "${query.trim()}".`
+                      : 'No other contacts to add. Type a person’s name above to add them.'}
                   </p>
                 ) : (
                   <ul className="max-h-48 overflow-y-auto divide-y divide-[#f2e4d5] dark:divide-[#241630] rounded-2xl border border-[#eddcc9] dark:border-[#370617] bg-white/85 dark:bg-[#0d0f29]">
