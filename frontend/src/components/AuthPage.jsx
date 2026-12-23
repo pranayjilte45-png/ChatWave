@@ -309,8 +309,8 @@ export default function AuthPage() {
 
                 <div className="pt-1 text-center">
                   <a
-                    href="/ChatWave.apk"
-                    download="ChatWave.apk"
+                    href="/ChatWave-App.apk"
+                    download="ChatWave-App.apk"
                     className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#fff3dc] hover:bg-[#ffe5b5] dark:bg-[#190820] dark:hover:bg-[#2a0c2f] border border-[#F48C06]/35 text-xs font-extrabold text-[#9D0208] dark:text-[#FFBA08] transition"
                   >
                     <Download className="w-3.5 h-3.5" />
