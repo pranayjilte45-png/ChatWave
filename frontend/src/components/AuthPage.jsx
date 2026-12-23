@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import {
   CheckCircle2,
+  Download,
   Eye,
   EyeOff,
   Loader2,
@@ -304,6 +305,17 @@ export default function AuthPage() {
                     {submitting && <Loader2 className="w-4 h-4 animate-spin" />}
                     {mode === 'login' ? 'Sign In to ChatWave' : 'Create Account'}
                   </button>
+                </div>
+
+                <div className="pt-1 text-center">
+                  <a
+                    href="/ChatWave.apk"
+                    download="ChatWave.apk"
+                    className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#fff3dc] hover:bg-[#ffe5b5] dark:bg-[#190820] dark:hover:bg-[#2a0c2f] border border-[#F48C06]/35 text-xs font-extrabold text-[#9D0208] dark:text-[#FFBA08] transition"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    Download Android App (.apk)
+                  </a>
                 </div>
               </form>
             </div>
