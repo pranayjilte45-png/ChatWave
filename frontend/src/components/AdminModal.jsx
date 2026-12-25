@@ -34,6 +34,9 @@ function formatLastMessagePreview(lastMsg) {
   if (!lastMsg) return 'No messages in this chat';
   if (lastMsg.message_type === 'gif') return 'GIF';
   if (lastMsg.message_type === 'image') return 'Photo';
+  if (lastMsg.message_type === 'video') return 'Video';
+  if (lastMsg.message_type === 'audio') return 'Voice note';
+  if (lastMsg.message_type === 'file') return lastMsg.content || 'File';
   return lastMsg.content || 'Message';
 }
 

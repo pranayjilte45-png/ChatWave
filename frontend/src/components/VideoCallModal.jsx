@@ -4,6 +4,7 @@ import {
   MicOff,
   Phone,
   PhoneOff,
+  SwitchCamera,
   Video,
   VideoOff,
   X,
@@ -22,11 +23,13 @@ export default function VideoCallModal({
   remoteStream,
   isMuted,
   isCameraOff,
+  cameraFacing = 'user',
   onAccept,
   onReject,
   onEnd,
   onToggleMute,
   onToggleCamera,
+  onFlipCamera,
   onDismissNotice,
 }) {
   const localVideoRef = useRef(null);
@@ -111,9 +114,6 @@ export default function VideoCallModal({
               ref={remoteVideoRef}
               autoPlay
               playsInline
-              disablePictureInPicture
-              controlsList="nodownload noplaybackrate"
-              onContextMenu={(e) => e.preventDefault()}
               className={`w-full h-full object-cover ${
                 isVideoCall && hasRemoteVideo ? 'block' : 'hidden'
               }`}
@@ -161,10 +161,9 @@ export default function VideoCallModal({
                 autoPlay
                 playsInline
                 muted
-                disablePictureInPicture
-                controlsList="nodownload noplaybackrate"
-                onContextMenu={(e) => e.preventDefault()}
-                className="w-full h-full object-cover scale-x-[-1]"
+                className={`w-full h-full object-cover ${
+                  cameraFacing === 'user' ? 'scale-x-[-1]' : ''
+                }`}
               />
             </div>
           )}
@@ -217,19 +216,33 @@ export default function VideoCallModal({
               </button>
 
               {isVideoCall && (
-                <button
-                  type="button"
-                  onClick={onToggleCamera}
-                  title={isCameraOff ? 'Turn camera on' : 'Turn camera off'}
-                  aria-label={isCameraOff ? 'Turn camera on' : 'Turn camera off'}
-                  className={`w-12 h-12 rounded-full flex items-center justify-center transition shadow-lg cursor-pointer ${
-                    isCameraOff
-                      ? 'bg-[#D00000] text-white'
-                      : 'bg-white/20 hover:bg-white/30 text-white'
-                  }`}
-                >
-                  {isCameraOff ? <VideoOff className="w-5 h-5" /> : <Video className="w-5 h-5" />}
-                </button>
+                <>
+                  <button
+                    type="button"
+                    onClick={onToggleCamera}
+                    title={isCameraOff ? 'Turn camera on' : 'Turn camera off'}
+                    aria-label={isCameraOff ? 'Turn camera on' : 'Turn camera off'}
+                    className={`w-12 h-12 rounded-full flex items-center justify-center transition shadow-lg cursor-pointer ${
+                      isCameraOff
+                        ? 'bg-[#D00000] text-white'
+                        : 'bg-white/20 hover:bg-white/30 text-white'
+                    }`}
+                  >
+                    {isCameraOff ? <VideoOff className="w-5 h-5" /> : <Video className="w-5 h-5" />}
+                  </button>
+
+                  {status !== 'incoming' && (
+                    <button
+                      type="button"
+                      onClick={onFlipCamera}
+                      title="Flip camera (Front / Back)"
+                      aria-label="Flip camera"
+                      className="w-12 h-12 rounded-full bg-white/20 hover:bg-white/30 text-white flex items-center justify-center transition shadow-lg cursor-pointer"
+                    >
+                      <SwitchCamera className="w-5 h-5" />
+                    </button>
+                  )}
+                </>
               )}
 
               <button

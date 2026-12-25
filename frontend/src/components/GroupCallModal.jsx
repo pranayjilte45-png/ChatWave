@@ -4,6 +4,7 @@ import {
   MicOff,
   Phone,
   PhoneOff,
+  SwitchCamera,
   Users,
   Video,
   VideoOff,
@@ -17,7 +18,15 @@ function formatDuration(seconds) {
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
 
-function ParticipantTile({ participant, stream, isSelf, isVideoCall, isMuted, isCameraOff }) {
+function ParticipantTile({
+  participant,
+  stream,
+  isSelf,
+  isVideoCall,
+  isMuted,
+  isCameraOff,
+  mirrorSelf = true,
+}) {
   const videoRef = useRef(null);
 
   useEffect(() => {
@@ -40,10 +49,7 @@ function ParticipantTile({ participant, stream, isSelf, isVideoCall, isMuted, is
         autoPlay
         playsInline
         muted={isSelf}
-        disablePictureInPicture
-        controlsList="nodownload noplaybackrate"
-        onContextMenu={(e) => e.preventDefault()}
-        className={`w-full h-full object-cover ${isSelf ? 'scale-x-[-1]' : ''} ${
+        className={`w-full h-full object-cover ${isSelf && mirrorSelf ? 'scale-x-[-1]' : ''} ${
           hasLiveVideo ? 'block' : 'hidden'
         }`}
       />
@@ -92,11 +98,13 @@ export default function GroupCallModal({
   participants,
   isMuted,
   isCameraOff,
+  cameraFacing = 'user',
   onJoin,
   onDismissIncoming,
   onLeave,
   onToggleMute,
   onToggleCamera,
+  onFlipCamera,
 }) {
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
 
@@ -188,6 +196,7 @@ export default function GroupCallModal({
                   isVideoCall={isVideoCall}
                   isMuted={isMuted}
                   isCameraOff={isCameraOff}
+                  mirrorSelf={cameraFacing === 'user'}
                 />
               )}
 
@@ -251,19 +260,31 @@ export default function GroupCallModal({
               </button>
 
               {isVideoCall && (
-                <button
-                  type="button"
-                  onClick={onToggleCamera}
-                  title={isCameraOff ? 'Turn camera on' : 'Turn camera off'}
-                  aria-label={isCameraOff ? 'Turn camera on' : 'Turn camera off'}
-                  className={`w-12 h-12 rounded-full flex items-center justify-center transition shadow-lg cursor-pointer ${
-                    isCameraOff
-                      ? 'bg-[#D00000] text-white'
-                      : 'bg-white/20 hover:bg-white/30 text-white'
-                  }`}
-                >
-                  {isCameraOff ? <VideoOff className="w-5 h-5" /> : <Video className="w-5 h-5" />}
-                </button>
+                <>
+                  <button
+                    type="button"
+                    onClick={onToggleCamera}
+                    title={isCameraOff ? 'Turn camera on' : 'Turn camera off'}
+                    aria-label={isCameraOff ? 'Turn camera on' : 'Turn camera off'}
+                    className={`w-12 h-12 rounded-full flex items-center justify-center transition shadow-lg cursor-pointer ${
+                      isCameraOff
+                        ? 'bg-[#D00000] text-white'
+                        : 'bg-white/20 hover:bg-white/30 text-white'
+                    }`}
+                  >
+                    {isCameraOff ? <VideoOff className="w-5 h-5" /> : <Video className="w-5 h-5" />}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={onFlipCamera}
+                    title="Flip camera (Front / Back)"
+                    aria-label="Flip camera"
+                    className="w-12 h-12 rounded-full bg-white/20 hover:bg-white/30 text-white flex items-center justify-center transition shadow-lg cursor-pointer"
+                  >
+                    <SwitchCamera className="w-5 h-5" />
+                  </button>
+                </>
               )}
 
               <button

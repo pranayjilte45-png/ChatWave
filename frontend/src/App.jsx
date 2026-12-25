@@ -3,7 +3,6 @@ import { AuthProvider, useAuth } from './context/AuthContext';
 import { ThemeProvider } from './context/ThemeContext';
 import AuthPage from './components/AuthPage';
 import ChatLayout from './components/ChatLayout';
-import ScreenSecurityGuard from './components/ScreenSecurityGuard';
 
 function AppShell() {
   const { isAuthenticated, loading } = useAuth();
@@ -22,13 +21,7 @@ function AppShell() {
     );
   }
 
-  return isAuthenticated ? (
-    <ScreenSecurityGuard>
-      <ChatLayout />
-    </ScreenSecurityGuard>
-  ) : (
-    <AuthPage />
-  );
+  return isAuthenticated ? <ChatLayout /> : <AuthPage />;
 }
 
 export default function App() {

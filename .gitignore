@@ -4,3 +4,6 @@ dist/
 backend/.env
 frontend/.env
 *.log
+android-apk/build/
+android-apk/*.jks
+android-apk/*.idsig

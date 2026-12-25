@@ -82,7 +82,7 @@ export async function ensureDatabaseSchema() {
       conversation_id INT UNSIGNED NOT NULL,
       sender_id INT UNSIGNED NOT NULL,
       content TEXT NOT NULL,
-      message_type ENUM('text', 'gif') NOT NULL DEFAULT 'text',
+      message_type ENUM('text', 'gif', 'image', 'video', 'audio', 'file') NOT NULL DEFAULT 'text',
       media_url MEDIUMTEXT NULL DEFAULT NULL,
       status ENUM('sent', 'read') NOT NULL DEFAULT 'sent',
       read_at TIMESTAMP NULL DEFAULT NULL,
@@ -98,13 +98,20 @@ export async function ensureDatabaseSchema() {
   `);
 
   const [msgCols] = await pool.query('SHOW COLUMNS FROM messages');
-  const colNames = new Set(msgCols.map((c) => c.Field));
-  if (!colNames.has('message_type')) {
+  const colMap = new Map(msgCols.map((c) => [c.Field, c]));
+  if (!colMap.has('message_type')) {
     await pool.query(
-      "ALTER TABLE messages ADD COLUMN message_type ENUM('text', 'gif') NOT NULL DEFAULT 'text' AFTER content"
+      "ALTER TABLE messages ADD COLUMN message_type ENUM('text', 'gif', 'image', 'video', 'audio', 'file') NOT NULL DEFAULT 'text' AFTER content"
     );
+  } else {
+    const typeCol = String(colMap.get('message_type')?.Type || '').toLowerCase();
+    if (!typeCol.includes("'audio'") || !typeCol.includes("'video'") || !typeCol.includes("'file'")) {
+      await pool.query(
+        "ALTER TABLE messages MODIFY COLUMN message_type ENUM('text', 'gif', 'image', 'video', 'audio', 'file') NOT NULL DEFAULT 'text'"
+      );
+    }
   }
-  if (!colNames.has('media_url')) {
+  if (!colMap.has('media_url')) {
     await pool.query(
       'ALTER TABLE messages ADD COLUMN media_url MEDIUMTEXT NULL DEFAULT NULL AFTER message_type'
     );

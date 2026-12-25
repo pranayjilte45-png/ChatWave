@@ -16,7 +16,7 @@ app.use(
     credentials: true,
   })
 );
-app.use(express.json({ limit: '4mb' }));
+app.use(express.json({ limit: '12mb' }));
 
 app.get('/api/health', async (_req, res) => {
   try {

@@ -4,15 +4,23 @@ import {
   Bot,
   Check,
   CheckCheck,
+  Download,
+  FileText,
   Film,
   Info,
   Loader2,
   Lock,
+  Maximize2,
   MessageCircle,
+  Mic,
+  Paperclip,
   Phone,
   SendHorizontal,
   Sparkles,
+  Square,
+  Trash2,
   Video,
+  X,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import {
@@ -25,7 +33,72 @@ import Avatar from './Avatar';
 import CreatorBadge from './CreatorBadge';
 import GroupInfoDrawer from './GroupInfoDrawer';
 import GifPicker from './GifPicker';
-import { ScreenWatermark } from './ScreenSecurityGuard';
+
+const MAX_MEDIA_BYTES = 4 * 1024 * 1024; // 4 MB binary (~5.3 MB base64)
+
+function formatRecordingTimer(totalSeconds) {
+  const mins = Math.floor(totalSeconds / 60);
+  const secs = totalSeconds % 60;
+  return `${mins}:${String(secs).padStart(2, '0')}`;
+}
+
+function formatBytes(bytes) {
+  if (!bytes || bytes < 1024) return `${bytes || 0} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+function readFileAsDataUrl(fileOrBlob) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(new Error('Could not read file.'));
+    reader.readAsDataURL(fileOrBlob);
+  });
+}
+
+function compressImageIfLarge(file) {
+  return new Promise((resolve, reject) => {
+    if (file.type === 'image/gif' || file.size <= 1.5 * 1024 * 1024) {
+      readFileAsDataUrl(file).then(resolve).catch(reject);
+      return;
+    }
+    const img = new Image();
+    const objectUrl = URL.createObjectURL(file);
+    img.onload = () => {
+      URL.revokeObjectURL(objectUrl);
+      const maxDim = 1600;
+      const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.round(img.width * scale));
+      canvas.height = Math.max(1, Math.round(img.height * scale));
+      const ctx = canvas.getContext('2d');
+      if (!ctx) {
+        readFileAsDataUrl(file).then(resolve).catch(reject);
+        return;
+      }
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      resolve(canvas.toDataURL('image/jpeg', 0.85));
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(objectUrl);
+      reject(new Error('Could not process image.'));
+    };
+    img.src = objectUrl;
+  });
+}
+
+function pickSupportedAudioMimeType() {
+  if (typeof MediaRecorder === 'undefined' || !MediaRecorder.isTypeSupported) return '';
+  const candidates = [
+    'audio/webm;codecs=opus',
+    'audio/webm',
+    'audio/mp4',
+    'audio/ogg;codecs=opus',
+    'audio/ogg',
+  ];
+  return candidates.find((type) => MediaRecorder.isTypeSupported(type)) || '';
+}
 
 export default function ChatWindow({
   conversation,
@@ -51,13 +124,50 @@ export default function ChatWindow({
   const [sendError, setSendError] = useState('');
   const [groupInfoOpen, setGroupInfoOpen] = useState(false);
   const [gifPickerOpen, setGifPickerOpen] = useState(false);
+  const [pendingMedia, setPendingMedia] = useState(null);
+  const [previewModal, setPreviewModal] = useState(null);
+
+  const [isRecording, setIsRecording] = useState(false);
+  const [recordingSeconds, setRecordingSeconds] = useState(0);
 
   const bottomRef = useRef(null);
   const inputRef = useRef(null);
+  const mediaInputRef = useRef(null);
+  const recorderRef = useRef(null);
+  const recordingStreamRef = useRef(null);
+  const recordingChunksRef = useRef([]);
+  const recordingTimerRef = useRef(null);
+  const recordingSecondsRef = useRef(0);
+  const recordingActionRef = useRef('preview'); // 'preview' | 'send' | 'cancel'
+
+  const cleanupRecording = () => {
+    if (recordingTimerRef.current) {
+      clearInterval(recordingTimerRef.current);
+      recordingTimerRef.current = null;
+    }
+    if (recordingStreamRef.current) {
+      recordingStreamRef.current.getTracks().forEach((t) => t.stop());
+      recordingStreamRef.current = null;
+    }
+    recorderRef.current = null;
+    recordingChunksRef.current = [];
+    setIsRecording(false);
+    setRecordingSeconds(0);
+    recordingSecondsRef.current = 0;
+  };
 
   useEffect(() => {
+    return () => {
+      cleanupRecording();
+    };
+  }, []);
+
+  useEffect(() => {
+    cleanupRecording();
     setDraft('');
     setSendError('');
+    setPendingMedia(null);
+    setPreviewModal(null);
     setGroupInfoOpen(false);
     setGifPickerOpen(false);
     if (conversation) {
@@ -123,8 +233,38 @@ export default function ChatWindow({
 
   const handleSubmit = async (e) => {
     e?.preventDefault();
+    if (sending) return;
+
+    if (pendingMedia) {
+      const caption = draft.trim();
+      const content =
+        pendingMedia.type === 'file'
+          ? caption
+            ? `${pendingMedia.fileName} — ${caption}`
+            : pendingMedia.fileName
+          : caption || (pendingMedia.type === 'audio' ? pendingMedia.defaultLabel || 'Voice note' : '');
+
+      setSending(true);
+      setSendError('');
+      try {
+        await onSendMessage(conversation.id, {
+          content,
+          message_type: pendingMedia.type,
+          media_url: pendingMedia.dataUrl,
+        });
+        setPendingMedia(null);
+        setDraft('');
+        inputRef.current?.focus();
+      } catch (err) {
+        setSendError(err?.message || 'Failed to send media.');
+      } finally {
+        setSending(false);
+      }
+      return;
+    }
+
     const content = draft.trim();
-    if (!content || sending) return;
+    if (!content) return;
 
     setSending(true);
     setSendError('');
@@ -136,6 +276,147 @@ export default function ChatWindow({
       setSendError(err?.message || 'Failed to send message.');
     } finally {
       setSending(false);
+    }
+  };
+
+  const handleMediaFileChange = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    setSendError('');
+    const mime = String(file.type || '').toLowerCase();
+    let mediaType = 'file';
+    if (mime.startsWith('image/')) mediaType = 'image';
+    else if (mime.startsWith('video/')) mediaType = 'video';
+    else if (mime.startsWith('audio/')) mediaType = 'audio';
+
+    if (mediaType !== 'image' && file.size > MAX_MEDIA_BYTES) {
+      setSendError(`File "${file.name}" is too large (${formatBytes(file.size)}). Max size is 4 MB.`);
+      return;
+    }
+
+    try {
+      const dataUrl =
+        mediaType === 'image' ? await compressImageIfLarge(file) : await readFileAsDataUrl(file);
+      if (dataUrl.length > 5500000) {
+        setSendError('Selected file is too large to send (max ~4 MB).');
+        return;
+      }
+      setGifPickerOpen(false);
+      setPendingMedia({
+        type: mediaType,
+        dataUrl,
+        fileName: file.name || 'Attachment',
+        fileSizeLabel: formatBytes(file.size),
+      });
+    } catch (err) {
+      setSendError(err?.message || 'Failed to load selected file.');
+    }
+  };
+
+  const handleStartRecording = async () => {
+    if (isRecording || sending) return;
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+      setSendError('Voice note recording is not supported in this browser (requires HTTPS).');
+      return;
+    }
+
+    setSendError('');
+    setGifPickerOpen(false);
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const mimeType = pickSupportedAudioMimeType();
+      const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
+
+      recordingStreamRef.current = stream;
+      recorderRef.current = recorder;
+      recordingChunksRef.current = [];
+      recordingActionRef.current = 'preview';
+      recordingSecondsRef.current = 0;
+      setRecordingSeconds(0);
+      setIsRecording(true);
+
+      recorder.ondataavailable = (event) => {
+        if (event.data && event.data.size > 0) {
+          recordingChunksRef.current.push(event.data);
+        }
+      };
+
+      recorder.onstop = async () => {
+        const action = recordingActionRef.current;
+        const durationSec = recordingSecondsRef.current;
+        const chunks = [...recordingChunksRef.current];
+        const finalType = recorder.mimeType || mimeType || 'audio/webm';
+        cleanupRecording();
+
+        if (action === 'cancel' || chunks.length === 0) {
+          return;
+        }
+
+        const blob = new Blob(chunks, { type: finalType });
+        if (blob.size > MAX_MEDIA_BYTES) {
+          setSendError('Voice note is too long (max ~4 MB). Please record a shorter clip.');
+          return;
+        }
+
+        try {
+          const dataUrl = await readFileAsDataUrl(blob);
+          const label = `Voice note (${formatRecordingTimer(Math.max(1, durationSec))})`;
+
+          if (action === 'send') {
+            setSending(true);
+            try {
+              await onSendMessage(conversation.id, {
+                content: label,
+                message_type: 'audio',
+                media_url: dataUrl,
+              });
+            } catch (err) {
+              setSendError(err?.message || 'Failed to send voice note.');
+            } finally {
+              setSending(false);
+            }
+          } else {
+            setPendingMedia({
+              type: 'audio',
+              dataUrl,
+              fileName: label,
+              defaultLabel: label,
+              fileSizeLabel: formatBytes(blob.size),
+            });
+          }
+        } catch (err) {
+          setSendError(err?.message || 'Failed to process voice note.');
+        }
+      };
+
+      recorder.start(250);
+      recordingTimerRef.current = setInterval(() => {
+        recordingSecondsRef.current += 1;
+        setRecordingSeconds(recordingSecondsRef.current);
+        if (recordingSecondsRef.current >= 180) {
+          recordingActionRef.current = 'preview';
+          recorderRef.current?.stop();
+        }
+      }, 1000);
+    } catch {
+      cleanupRecording();
+      setSendError('Microphone permission denied or unavailable.');
+    }
+  };
+
+  const handleStopRecording = (action = 'preview') => {
+    if (!recorderRef.current) return;
+    recordingActionRef.current = action;
+    try {
+      if (recorderRef.current.state !== 'inactive') {
+        recorderRef.current.stop();
+      } else {
+        cleanupRecording();
+      }
+    } catch {
+      cleanupRecording();
     }
   };
 
@@ -323,7 +604,6 @@ export default function ChatWindow({
 
       {/* Messages Area */}
       <div className="relative flex-1 overflow-y-auto chat-wallpaper px-3 sm:px-6 md:px-10 py-4">
-        <ScreenWatermark user={user} />
         {loadingMessages ? (
           <div className="h-full flex flex-col items-center justify-center gap-2 text-sm text-[#7a5850] dark:text-[#cbb5ad]">
             <Loader2 className="w-6 h-6 animate-spin text-[#E85D04]" />
@@ -394,12 +674,102 @@ export default function ChatWindow({
                             src={msg.media_url}
                             alt={msg.content || 'Animated GIF'}
                             loading="lazy"
-                            draggable={false}
-                            className="rounded-xl max-w-[230px] sm:max-w-[270px] max-h-[260px] w-full object-cover bg-black/15 shadow-sm"
+                            onClick={() =>
+                              setPreviewModal({
+                                type: 'image',
+                                url: msg.media_url,
+                                title: msg.content || 'Animated GIF',
+                              })
+                            }
+                            className="rounded-xl max-w-[230px] sm:max-w-[270px] max-h-[260px] w-full object-cover bg-black/15 shadow-sm cursor-pointer hover:brightness-95 transition"
                           />
                           {msg.content && (
                             <p className="whitespace-pre-wrap pt-0.5">{msg.content}</p>
                           )}
+                        </div>
+                      ) : msg.message_type === 'image' && msg.media_url ? (
+                        <div className="space-y-1.5">
+                          <img
+                            src={msg.media_url}
+                            alt={msg.content || 'Shared photo'}
+                            loading="lazy"
+                            onClick={() =>
+                              setPreviewModal({
+                                type: 'image',
+                                url: msg.media_url,
+                                title: msg.content || 'Shared photo',
+                              })
+                            }
+                            className="rounded-xl max-w-[240px] sm:max-w-[280px] max-h-[300px] w-full object-cover bg-black/10 shadow-sm cursor-pointer hover:brightness-95 transition"
+                          />
+                          {msg.content && (
+                            <p className="whitespace-pre-wrap pt-0.5">{msg.content}</p>
+                          )}
+                        </div>
+                      ) : msg.message_type === 'video' && msg.media_url ? (
+                        <div className="space-y-1.5">
+                          <div className="relative">
+                            <video
+                              src={msg.media_url}
+                              controls
+                              playsInline
+                              preload="metadata"
+                              className="rounded-xl max-w-[240px] sm:max-w-[290px] max-h-[260px] w-full bg-black shadow-sm"
+                            />
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setPreviewModal({
+                                  type: 'video',
+                                  url: msg.media_url,
+                                  title: msg.content || 'Shared video',
+                                })
+                              }
+                              title="Open fullscreen preview"
+                              aria-label="Open fullscreen video preview"
+                              className="absolute top-2 right-2 p-1.5 rounded-lg bg-black/65 hover:bg-black/85 text-white transition cursor-pointer"
+                            >
+                              <Maximize2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                          {msg.content && (
+                            <p className="whitespace-pre-wrap pt-0.5">{msg.content}</p>
+                          )}
+                        </div>
+                      ) : msg.message_type === 'audio' && msg.media_url ? (
+                        <div className="space-y-1.5 min-w-[215px] sm:min-w-[250px]">
+                          <div className="flex items-center gap-2 text-xs font-bold text-[#DC2F02] dark:text-[#FFBA08]">
+                            <span className="w-6 h-6 rounded-full bg-[#E85D04]/15 dark:bg-[#FFBA08]/15 flex items-center justify-center shrink-0">
+                              <Mic className="w-3.5 h-3.5" />
+                            </span>
+                            <span className="truncate">{msg.content || 'Voice note'}</span>
+                          </div>
+                          <audio
+                            src={msg.media_url}
+                            controls
+                            preload="metadata"
+                            className="w-full h-9"
+                          />
+                        </div>
+                      ) : msg.message_type === 'file' && msg.media_url ? (
+                        <div className="flex items-center gap-2.5 p-2 rounded-xl bg-black/5 dark:bg-white/10 min-w-[200px]">
+                          <span className="w-9 h-9 rounded-xl bg-[#E85D04]/20 text-[#DC2F02] dark:text-[#FFBA08] flex items-center justify-center shrink-0">
+                            <FileText className="w-5 h-5" />
+                          </span>
+                          <div className="flex-1 min-w-0">
+                            <p className="text-xs font-bold truncate">
+                              {msg.content || 'Attachment'}
+                            </p>
+                            <p className="text-[10px] opacity-75">Tap download to save</p>
+                          </div>
+                          <a
+                            href={msg.media_url}
+                            download={msg.content ? msg.content.split(' — ')[0] : 'chatwave-file'}
+                            title="Download file"
+                            className="p-2 rounded-lg bg-[#E85D04] hover:bg-[#DC2F02] text-white transition shrink-0"
+                          >
+                            <Download className="w-4 h-4" />
+                          </a>
                         </div>
                       ) : (
                         <span className="whitespace-pre-wrap">{msg.content}</span>
@@ -453,6 +823,62 @@ export default function ChatWindow({
         </div>
       )}
 
+      {/* Pre-Send Media / Voice Note Preview */}
+      {pendingMedia && (
+        <div className="px-3 sm:px-4 py-2.5 bg-[#fff8ee] dark:bg-[#140c28] border-t border-[#eddcc9] dark:border-[#370617] flex items-center gap-3 shrink-0">
+          <div className="shrink-0">
+            {pendingMedia.type === 'image' && (
+              <img
+                src={pendingMedia.dataUrl}
+                alt={pendingMedia.fileName}
+                onClick={() =>
+                  setPreviewModal({
+                    type: 'image',
+                    url: pendingMedia.dataUrl,
+                    title: pendingMedia.fileName,
+                  })
+                }
+                className="w-16 h-16 rounded-xl object-cover border border-[#E85D04]/40 cursor-pointer"
+              />
+            )}
+            {pendingMedia.type === 'video' && (
+              <video
+                src={pendingMedia.dataUrl}
+                controls
+                className="w-28 h-16 rounded-xl object-cover bg-black border border-[#E85D04]/40"
+              />
+            )}
+            {pendingMedia.type === 'audio' && (
+              <audio src={pendingMedia.dataUrl} controls className="h-9 max-w-[220px] sm:max-w-[260px]" />
+            )}
+            {pendingMedia.type === 'file' && (
+              <div className="w-12 h-12 rounded-xl bg-[#E85D04]/15 text-[#DC2F02] dark:text-[#FFBA08] flex items-center justify-center">
+                <FileText className="w-6 h-6" />
+              </div>
+            )}
+          </div>
+
+          <div className="flex-1 min-w-0">
+            <p className="text-xs font-extrabold text-[#03071E] dark:text-[#fff8ef] truncate">
+              {pendingMedia.fileName}
+            </p>
+            <p className="text-[11px] text-[#7a5850] dark:text-[#cbb5ad]">
+              {pendingMedia.fileSizeLabel} • Ready to send (add optional caption below)
+            </p>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setPendingMedia(null)}
+            title="Remove attachment"
+            aria-label="Remove attachment"
+            className="p-1.5 rounded-lg bg-black/5 hover:bg-red-500/20 text-[#9D0208] dark:text-[#FFBA08] transition cursor-pointer shrink-0"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
       {/* GIF Picker Panel */}
       <GifPicker
         open={gifPickerOpen}
@@ -466,50 +892,184 @@ export default function ChatWindow({
         onSubmit={handleSubmit}
         className="px-3 sm:px-4 py-3 bg-gradient-to-b from-[#fffaf4] to-[#f4e5d5] dark:from-[#1b0820] dark:to-[#0d0a24] border-t border-[#eddcc9] dark:border-[#370617] flex items-end gap-2 shrink-0"
       >
-        <button
-          type="button"
-          onClick={() => setGifPickerOpen((prev) => !prev)}
-          title="Send a GIF"
-          aria-label="Toggle GIF picker"
-          className={`h-11 px-3 rounded-2xl font-extrabold text-xs inline-flex items-center gap-1 transition shrink-0 cursor-pointer border ${
-            gifPickerOpen
-              ? 'bg-[#E85D04] text-white border-[#E85D04] shadow-sm'
-              : 'bg-white dark:bg-[#03071E] text-[#DC2F02] dark:text-[#FFBA08] border-[#e7d4c0] dark:border-[#370617] hover:border-[#E85D04]'
-          }`}
-        >
-          <Film className="w-4 h-4" />
-          <span>GIF</span>
-        </button>
-
-        <textarea
-          ref={inputRef}
-          rows={1}
-          value={draft}
-          onChange={(e) => setDraft(e.target.value)}
-          onKeyDown={handleKeyDown}
-          placeholder={
-            isAi
-              ? "Ask Pranay's AI anything..."
-              : isGroup
-                ? `Message ${headerTitle}...`
-                : 'Type a message...'
-          }
-          className="input-3d flex-1 resize-none max-h-32 px-4 py-2.5 rounded-2xl bg-white dark:bg-[#03071E] text-sm text-[#03071E] dark:text-[#fff8ef] placeholder-[#8e6f68] dark:placeholder-[#9e8480] border border-[#e7d4c0] dark:border-[#370617] focus:border-[#E85D04] dark:focus:border-[#FAA307] outline-none leading-5 transition"
+        <input
+          ref={mediaInputRef}
+          type="file"
+          accept="image/*,video/*,audio/*,.pdf,.doc,.docx,.txt,.zip"
+          onChange={handleMediaFileChange}
+          className="hidden"
         />
 
-        <button
-          type="submit"
-          disabled={!draft.trim() || sending}
-          aria-label="Send message"
-          className="btn-3d w-11 h-11 rounded-2xl disabled:opacity-45 disabled:shadow-none disabled:cursor-not-allowed text-white flex items-center justify-center shrink-0 cursor-pointer"
-        >
-          {sending ? (
-            <Loader2 className="w-4 h-4 animate-spin" />
-          ) : (
-            <SendHorizontal className="w-5 h-5" />
-          )}
-        </button>
+        {isRecording ? (
+          <div className="flex-1 flex items-center justify-between gap-2 bg-white dark:bg-[#03071E] border border-[#D00000]/50 rounded-2xl px-3.5 py-2 shadow-sm">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <span className="w-2.5 h-2.5 rounded-full bg-[#D00000] animate-ping shrink-0" />
+              <span className="text-xs sm:text-sm font-extrabold text-[#D00000] dark:text-[#FFBA08]">
+                Recording {formatRecordingTimer(recordingSeconds)}
+              </span>
+            </div>
+
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => handleStopRecording('cancel')}
+                title="Cancel recording"
+                aria-label="Cancel voice recording"
+                className="p-2 rounded-xl bg-red-50 hover:bg-red-100 dark:bg-[#370617] text-[#D00000] dark:text-[#ff8f8f] transition cursor-pointer"
+              >
+                <Trash2 className="w-4 h-4" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => handleStopRecording('preview')}
+                title="Stop and preview voice note"
+                aria-label="Stop and preview voice note"
+                className="px-2.5 py-1.5 rounded-xl bg-[#fff3dc] hover:bg-[#ffe1b2] dark:bg-[#2a0e1d] text-[#9D0208] dark:text-[#FFBA08] text-xs font-bold inline-flex items-center gap-1 transition cursor-pointer"
+              >
+                <Square className="w-3.5 h-3.5 fill-current" />
+                <span>Preview</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => handleStopRecording('send')}
+                title="Send voice note now"
+                aria-label="Send voice note"
+                className="btn-3d w-9 h-9 rounded-xl text-white flex items-center justify-center cursor-pointer"
+              >
+                <SendHorizontal className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+        ) : (
+          <>
+            <button
+              type="button"
+              onClick={() => mediaInputRef.current?.click()}
+              disabled={sending}
+              title="Attach photo, video, audio, or document"
+              aria-label="Attach media"
+              className="h-11 w-10 rounded-2xl bg-white dark:bg-[#03071E] text-[#DC2F02] dark:text-[#FFBA08] border border-[#e7d4c0] dark:border-[#370617] hover:border-[#E85D04] flex items-center justify-center shrink-0 transition cursor-pointer disabled:opacity-50"
+            >
+              <Paperclip className="w-4 h-4" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setGifPickerOpen((prev) => !prev)}
+              title="Send a GIF"
+              aria-label="Toggle GIF picker"
+              className={`h-11 px-2.5 rounded-2xl font-extrabold text-xs inline-flex items-center gap-1 transition shrink-0 cursor-pointer border ${
+                gifPickerOpen
+                  ? 'bg-[#E85D04] text-white border-[#E85D04] shadow-sm'
+                  : 'bg-white dark:bg-[#03071E] text-[#DC2F02] dark:text-[#FFBA08] border-[#e7d4c0] dark:border-[#370617] hover:border-[#E85D04]'
+              }`}
+            >
+              <Film className="w-4 h-4" />
+              <span className="hidden sm:inline">GIF</span>
+            </button>
+
+            <textarea
+              ref={inputRef}
+              rows={1}
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              onKeyDown={handleKeyDown}
+              placeholder={
+                pendingMedia
+                  ? 'Add a caption (optional)...'
+                  : isAi
+                    ? "Ask Pranay's AI anything..."
+                    : isGroup
+                      ? `Message ${headerTitle}...`
+                      : 'Type a message...'
+              }
+              className="input-3d flex-1 resize-none max-h-32 px-3.5 py-2.5 rounded-2xl bg-white dark:bg-[#03071E] text-sm text-[#03071E] dark:text-[#fff8ef] placeholder-[#8e6f68] dark:placeholder-[#9e8480] border border-[#e7d4c0] dark:border-[#370617] focus:border-[#E85D04] dark:focus:border-[#FAA307] outline-none leading-5 transition"
+            />
+
+            {draft.trim() || pendingMedia ? (
+              <button
+                type="submit"
+                disabled={sending}
+                aria-label="Send message"
+                className="btn-3d w-11 h-11 rounded-2xl disabled:opacity-45 disabled:shadow-none disabled:cursor-not-allowed text-white flex items-center justify-center shrink-0 cursor-pointer"
+              >
+                {sending ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <SendHorizontal className="w-5 h-5" />
+                )}
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={handleStartRecording}
+                disabled={sending}
+                title="Record voice note"
+                aria-label="Record voice note"
+                className="btn-3d w-11 h-11 rounded-2xl text-white flex items-center justify-center shrink-0 cursor-pointer disabled:opacity-50"
+              >
+                <Mic className="w-5 h-5" />
+              </button>
+            )}
+          </>
+        )}
       </form>
+
+      {/* Fullscreen Media Lightbox Preview Modal */}
+      {previewModal && (
+        <div
+          onClick={() => setPreviewModal(null)}
+          className="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex flex-col items-center justify-center p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-4xl flex items-center justify-between text-white mb-3 px-2"
+          >
+            <p className="text-sm font-bold truncate pr-4">{previewModal.title}</p>
+            <div className="flex items-center gap-2 shrink-0">
+              <a
+                href={previewModal.url}
+                download="chatwave-media"
+                className="px-3 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-xs font-bold inline-flex items-center gap-1.5 transition"
+              >
+                <Download className="w-4 h-4" />
+                Save
+              </a>
+              <button
+                type="button"
+                onClick={() => setPreviewModal(null)}
+                aria-label="Close media preview"
+                className="p-2 rounded-xl bg-white/15 hover:bg-white/25 transition cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+          </div>
+
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="max-w-4xl max-h-[82vh] flex items-center justify-center"
+          >
+            {previewModal.type === 'video' ? (
+              <video
+                src={previewModal.url}
+                controls
+                autoPlay
+                playsInline
+                className="max-w-full max-h-[80vh] rounded-2xl shadow-2xl bg-black"
+              />
+            ) : (
+              <img
+                src={previewModal.url}
+                alt={previewModal.title}
+                className="max-w-full max-h-[80vh] rounded-2xl object-contain shadow-2xl"
+              />
+            )}
+          </div>
+        </div>
+      )}
 
       <GroupInfoDrawer
         open={groupInfoOpen}

@@ -134,6 +134,14 @@ export async function generateAiReply(historyRows, aiUserId) {
       let text = String(m.content || '').trim();
       if (m.message_type === 'gif') {
         text = text ? `[Sent a GIF with caption: ${text}]` : '[Sent an animated GIF]';
+      } else if (m.message_type === 'image') {
+        text = text ? `[Sent a photo with caption: ${text}]` : '[Sent a photo]';
+      } else if (m.message_type === 'video') {
+        text = text ? `[Sent a video with caption: ${text}]` : '[Sent a video]';
+      } else if (m.message_type === 'audio') {
+        text = text ? `[Sent a voice note: ${text}]` : '[Sent a voice note]';
+      } else if (m.message_type === 'file') {
+        text = text ? `[Sent a file: ${text}]` : '[Sent a file]';
       }
       return text ? { role: isAssistant ? 'assistant' : 'user', content: text } : null;
     })

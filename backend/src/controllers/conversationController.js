@@ -610,7 +610,9 @@ export async function sendMessage(req, res, next) {
       return res.status(400).json({ message: 'Invalid conversation ID.' });
     }
 
-    const messageType = req.body?.message_type === 'gif' ? 'gif' : 'text';
+    const allowedTypes = new Set(['text', 'gif', 'image', 'video', 'audio', 'file']);
+    const requestedType = String(req.body?.message_type || 'text').trim().toLowerCase();
+    const messageType = allowedTypes.has(requestedType) ? requestedType : 'text';
     const content = String(req.body?.content || '').trim();
     const rawMediaUrl = req.body?.media_url ? String(req.body.media_url).trim() : null;
 
@@ -621,19 +623,41 @@ export async function sendMessage(req, res, next) {
       if (content.length > 5000) {
         return res.status(400).json({ message: 'Message cannot exceed 5000 characters.' });
       }
-    } else {
+    } else if (messageType === 'gif') {
       if (!rawMediaUrl) {
         return res.status(400).json({ message: 'GIF URL or image data is required.' });
       }
       const isHttpUrl = /^https?:\/\/.+/i.test(rawMediaUrl) && rawMediaUrl.length <= 2000;
       const isGifDataUrl =
         /^data:image\/(gif|webp);base64,[A-Za-z0-9+/=]+$/i.test(rawMediaUrl) &&
-        rawMediaUrl.length <= 2800000;
+        rawMediaUrl.length <= 5500000;
       if (!isHttpUrl && !isGifDataUrl) {
-        return res.status(400).json({ message: 'Invalid or oversized GIF (max ~2 MB).' });
+        return res.status(400).json({ message: 'Invalid or oversized GIF (max ~4 MB).' });
       }
       if (content.length > 500) {
         return res.status(400).json({ message: 'GIF caption cannot exceed 500 characters.' });
+      }
+    } else {
+      if (!rawMediaUrl) {
+        return res.status(400).json({ message: 'Media payload is required.' });
+      }
+      const MAX_MEDIA_LEN = 5500000; // ~4 MB binary encoded as base64 (safe within TiDB row limits)
+      if (rawMediaUrl.length > MAX_MEDIA_LEN) {
+        return res.status(400).json({ message: 'Media file is too large (max ~4 MB).' });
+      }
+      const isHttpUrl = /^https?:\/\/.+/i.test(rawMediaUrl) && rawMediaUrl.length <= 2000;
+      const DATA_URL_BY_TYPE = {
+        image: /^data:image\/(jpeg|jpg|png|webp|gif);base64,[A-Za-z0-9+/=]+$/i,
+        video: /^data:video\/(mp4|webm|ogg|quicktime)(?:;\s*codecs=[^;]+)?;\s*base64,[A-Za-z0-9+/=]+$/i,
+        audio: /^data:(audio|video)\/(webm|ogg|mp4|mpeg|mp3|wav|aac|x-m4a|3gpp)(?:;\s*codecs=[^;]+)?;\s*base64,[A-Za-z0-9+/=]+$/i,
+        file: /^data:[a-z0-9.+/-]+(?:;\s*[^;,]+=[^;,]+)*;\s*base64,[A-Za-z0-9+/=]+$/i,
+      };
+      const pattern = DATA_URL_BY_TYPE[messageType];
+      if (!isHttpUrl && !(pattern && pattern.test(rawMediaUrl))) {
+        return res.status(400).json({ message: `Unsupported ${messageType} format.` });
+      }
+      if (content.length > 500) {
+        return res.status(400).json({ message: 'Caption cannot exceed 500 characters.' });
       }
     }
 
@@ -642,7 +666,7 @@ export async function sendMessage(req, res, next) {
       return res.status(authCheck.errorStatus).json({ message: authCheck.errorMessage });
     }
 
-    const mediaUrlToStore = messageType === 'gif' ? rawMediaUrl : null;
+    const mediaUrlToStore = messageType === 'text' ? null : rawMediaUrl;
     const [insertResult] = await pool.execute(
       `INSERT INTO messages (conversation_id, sender_id, content, message_type, media_url, status)
        VALUES (?, ?, ?, ?, ?, 'sent')`,

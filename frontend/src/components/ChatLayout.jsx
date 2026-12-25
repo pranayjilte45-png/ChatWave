@@ -36,6 +36,7 @@ export default function ChatLayout() {
   const [remoteStream, setRemoteStream] = useState(null);
   const [isMuted, setIsMuted] = useState(false);
   const [isCameraOff, setIsCameraOff] = useState(false);
+  const [cameraFacing, setCameraFacing] = useState('user');
 
   // Multi-User Group WebRTC Call State
   const [activeGroupCalls, setActiveGroupCalls] = useState({}); // convId -> { active, callType, participantCount }
@@ -45,6 +46,7 @@ export default function ChatLayout() {
   const [groupRemoteStreams, setGroupRemoteStreams] = useState({}); // userId -> MediaStream
   const [isGroupMuted, setIsGroupMuted] = useState(false);
   const [isGroupCameraOff, setIsGroupCameraOff] = useState(false);
+  const [groupCameraFacing, setGroupCameraFacing] = useState('user');
 
   const activeConvIdRef = useRef(activeConversationId);
   activeConvIdRef.current = activeConversationId;
@@ -86,6 +88,7 @@ export default function ChatLayout() {
     setRemoteStream(null);
     setIsMuted(false);
     setIsCameraOff(false);
+    setCameraFacing('user');
   }, []);
 
   const cleanupGroupCallMedia = useCallback(() => {
@@ -107,6 +110,7 @@ export default function ChatLayout() {
     setGroupParticipants([]);
     setIsGroupMuted(false);
     setIsGroupCameraOff(false);
+    setGroupCameraFacing('user');
   }, []);
 
   const showEndedCallNotice = useCallback(
@@ -887,6 +891,82 @@ export default function ChatLayout() {
     setIsCameraOff(nextOff);
   };
 
+  const flipStreamCamera = async ({
+    streamRef,
+    setStreamState,
+    peerConnections,
+    currentFacing,
+    setFacingState,
+    setCameraOffState,
+  }) => {
+    const currentStream = streamRef.current;
+    if (!currentStream || !navigator.mediaDevices?.getUserMedia) return;
+
+    const nextFacing = currentFacing === 'user' ? 'environment' : 'user';
+    const existingAudioTracks = currentStream.getAudioTracks();
+    currentStream.getVideoTracks().forEach((track) => track.stop());
+
+    let newVideoStream;
+    try {
+      newVideoStream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { exact: nextFacing } },
+        audio: false,
+      });
+    } catch {
+      try {
+        newVideoStream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: nextFacing },
+          audio: false,
+        });
+      } catch {
+        // Fallback to any available camera so user doesn't lose video
+        newVideoStream = await navigator.mediaDevices.getUserMedia({
+          video: true,
+          audio: false,
+        });
+      }
+    }
+
+    const newVideoTrack = newVideoStream.getVideoTracks()[0];
+    if (!newVideoTrack) return;
+    newVideoTrack.enabled = true;
+
+    const updatedStream = new MediaStream([...existingAudioTracks, newVideoTrack]);
+    streamRef.current = updatedStream;
+    setStreamState(updatedStream);
+    setCameraOffState(false);
+
+    const detectedFacing = newVideoTrack.getSettings?.().facingMode;
+    setFacingState(
+      detectedFacing === 'environment' || detectedFacing === 'user' ? detectedFacing : nextFacing
+    );
+
+    for (const pc of peerConnections) {
+      if (!pc) continue;
+      const videoSender =
+        pc.getSenders().find((s) => s.track?.kind === 'video') ||
+        pc.getTransceivers?.().find((t) => t.receiver?.track?.kind === 'video')?.sender;
+      if (videoSender) {
+        await videoSender.replaceTrack(newVideoTrack).catch(() => {});
+      }
+    }
+  };
+
+  const handleFlipCallCamera = async () => {
+    try {
+      await flipStreamCamera({
+        streamRef: localStreamRef,
+        setStreamState: setLocalStream,
+        peerConnections: [peerConnectionRef.current],
+        currentFacing: cameraFacing,
+        setFacingState: setCameraFacing,
+        setCameraOffState: setIsCameraOff,
+      });
+    } catch {
+      // Ignore if device only has one camera
+    }
+  };
+
   // Multi-User Group Call Handlers
   const handleStartGroupCall = async (conversation, callType = 'video') => {
     if (!conversation?.is_group) return;
@@ -976,6 +1056,21 @@ export default function ChatLayout() {
       track.enabled = !nextOff;
     });
     setIsGroupCameraOff(nextOff);
+  };
+
+  const handleFlipGroupCamera = async () => {
+    try {
+      await flipStreamCamera({
+        streamRef: groupLocalStreamRef,
+        setStreamState: setGroupLocalStream,
+        peerConnections: Array.from(groupPeersRef.current.values()),
+        currentFacing: groupCameraFacing,
+        setFacingState: setGroupCameraFacing,
+        setCameraOffState: setIsGroupCameraOff,
+      });
+    } catch {
+      // Ignore if device only has one camera
+    }
   };
 
   const handleSelectConversation = (conv) => {
@@ -1119,11 +1214,13 @@ export default function ChatLayout() {
         remoteStream={remoteStream}
         isMuted={isMuted}
         isCameraOff={isCameraOff}
+        cameraFacing={cameraFacing}
         onAccept={handleAcceptCall}
         onReject={handleRejectCall}
         onEnd={handleEndCall}
         onToggleMute={handleToggleMute}
         onToggleCamera={handleToggleCamera}
+        onFlipCamera={handleFlipCallCamera}
         onDismissNotice={() => {
           if (endNoticeTimerRef.current) clearTimeout(endNoticeTimerRef.current);
           setCallSession(null);
@@ -1138,11 +1235,13 @@ export default function ChatLayout() {
         participants={groupParticipants}
         isMuted={isGroupMuted}
         isCameraOff={isGroupCameraOff}
+        cameraFacing={groupCameraFacing}
         onJoin={() => handleJoinGroupCall(groupCallSession?.conversationId)}
         onDismissIncoming={handleDismissGroupIncoming}
         onLeave={handleLeaveGroupCall}
         onToggleMute={handleToggleGroupMute}
         onToggleCamera={handleToggleGroupCamera}
+        onFlipCamera={handleFlipGroupCamera}
       />
     </div>
   );
