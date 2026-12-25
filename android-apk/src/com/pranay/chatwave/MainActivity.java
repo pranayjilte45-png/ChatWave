@@ -11,11 +11,13 @@ import android.graphics.Typeface;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.speech.tts.TextToSpeech;
 import android.view.Gravity;
 import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowManager;
 import android.webkit.CookieManager;
+import android.webkit.JavascriptInterface;
 import android.webkit.PermissionRequest;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
@@ -35,6 +37,7 @@ import android.window.OnBackInvokedDispatcher;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 public class MainActivity extends Activity {
 
@@ -54,6 +57,8 @@ public class MainActivity extends Activity {
     private PermissionRequest pendingWebPermissionRequest;
     private boolean hasMainFrameError = false;
     private Object backInvokedCallback;
+    private TextToSpeech tts;
+    private volatile boolean ttsReady = false;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -63,6 +68,7 @@ public class MainActivity extends Activity {
         setContentView(root);
 
         applySystemAndImeInsets(root);
+        initTextToSpeech();
         configureWebView();
         registerModernBackHandler();
 
@@ -241,6 +247,8 @@ public class MainActivity extends Activity {
         settings.setDisplayZoomControls(false);
         settings.setCacheMode(WebSettings.LOAD_DEFAULT);
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+
+        webView.addJavascriptInterface(new NativeTtsBridge(), "ChatWaveNativeTTS");
 
         webView.setWebViewClient(new WebViewClient() {
             @Override
@@ -481,6 +489,97 @@ public class MainActivity extends Activity {
         if (webView != null) {
             webView.destroy();
         }
+        if (tts != null) {
+            try {
+                tts.stop();
+                tts.shutdown();
+            } catch (Exception ignored) {
+            }
+            tts = null;
+            ttsReady = false;
+        }
         super.onDestroy();
+    }
+
+    private void initTextToSpeech() {
+        tts = new TextToSpeech(this, new TextToSpeech.OnInitListener() {
+            @Override
+            public void onInit(int status) {
+                ttsReady = (status == TextToSpeech.SUCCESS);
+                if (ttsReady && tts != null) {
+                    try {
+                        tts.setSpeechRate(1.02f);
+                        tts.setLanguage(new Locale("en", "IN"));
+                    } catch (Exception ignored) {
+                    }
+                }
+            }
+        });
+    }
+
+    private Locale resolveTtsLocale(String langTag) {
+        if (langTag == null || langTag.trim().isEmpty()) {
+            return new Locale("en", "IN");
+        }
+        String clean = langTag.trim();
+        if (Build.VERSION.SDK_INT >= 21) {
+            Locale tagLocale = Locale.forLanguageTag(clean);
+            if (tagLocale != null && !tagLocale.getLanguage().isEmpty()) {
+                return tagLocale;
+            }
+        }
+        String[] parts = clean.split("[-_]");
+        if (parts.length >= 2) {
+            return new Locale(parts[0], parts[1]);
+        }
+        return new Locale(parts[0]);
+    }
+
+    private class NativeTtsBridge {
+        @JavascriptInterface
+        public void speak(final String text, final String langTag) {
+            if (text == null || text.trim().isEmpty()) return;
+            runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    if (tts == null || !ttsReady) return;
+                    try {
+                        Locale locale = resolveTtsLocale(langTag);
+                        int avail = tts.isLanguageAvailable(locale);
+                        if (avail >= TextToSpeech.LANG_AVAILABLE) {
+                            tts.setLanguage(locale);
+                        } else {
+                            tts.setLanguage(new Locale("en", "IN"));
+                        }
+                        tts.stop();
+                        String cleanText = text.trim();
+                        if (cleanText.length() > 3500) {
+                            cleanText = cleanText.substring(0, 3500);
+                        }
+                        if (Build.VERSION.SDK_INT >= 21) {
+                            tts.speak(cleanText, TextToSpeech.QUEUE_FLUSH, null, "chatwave_ai_tts");
+                        } else {
+                            tts.speak(cleanText, TextToSpeech.QUEUE_FLUSH, null);
+                        }
+                    } catch (Exception ignored) {
+                    }
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void stop() {
+            runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    if (tts != null) {
+                        try {
+                            tts.stop();
+                        } catch (Exception ignored) {
+                        }
+                    }
+                }
+            });
+        }
     }
 }

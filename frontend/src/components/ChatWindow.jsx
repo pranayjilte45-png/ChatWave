@@ -36,7 +36,7 @@ import Avatar from './Avatar';
 import CreatorBadge from './CreatorBadge';
 import GroupInfoDrawer from './GroupInfoDrawer';
 import GifPicker from './GifPicker';
-import AiMessageContent, { speakAiText } from './AiMessageContent';
+import AiMessageContent, { primeSpeechSynthesis, speakAiText, stopAiSpeech } from './AiMessageContent';
 
 const AI_LANGUAGES = [
   { id: 'auto', label: 'Auto (Any Language)', bcp47: 'en-IN', promptName: 'auto' },
@@ -73,6 +73,74 @@ function formatBytes(bytes) {
   if (!bytes || bytes < 1024) return `${bytes || 0} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+async function blobToWavDataUrl(blob) {
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return await readFileAsDataUrl(blob);
+
+    const arrayBuffer = await blob.arrayBuffer();
+    const audioCtx = new AudioCtx();
+    let decoded;
+    try {
+      decoded = await audioCtx.decodeAudioData(arrayBuffer.slice(0));
+    } finally {
+      audioCtx.close().catch(() => {});
+    }
+
+    const numChannels = Math.max(1, decoded.numberOfChannels || 1);
+    const srcRate = decoded.sampleRate || 44100;
+    const srcLength = decoded.length;
+    const targetRate = 16000;
+    const ratio = srcRate / targetRate;
+    const outLength = Math.max(1, Math.round(srcLength / ratio));
+
+    const mono = new Float32Array(srcLength);
+    for (let ch = 0; ch < numChannels; ch += 1) {
+      const chData = decoded.getChannelData(ch);
+      for (let i = 0; i < srcLength; i += 1) {
+        mono[i] += chData[i] / numChannels;
+      }
+    }
+
+    const wavBuffer = new ArrayBuffer(44 + outLength * 2);
+    const view = new DataView(wavBuffer);
+    const writeStr = (offset, str) => {
+      for (let i = 0; i < str.length; i += 1) {
+        view.setUint8(offset + i, str.charCodeAt(i));
+      }
+    };
+
+    writeStr(0, 'RIFF');
+    view.setUint32(4, 36 + outLength * 2, true);
+    writeStr(8, 'WAVE');
+    writeStr(12, 'fmt ');
+    view.setUint32(16, 16, true);
+    view.setUint16(20, 1, true);
+    view.setUint16(22, 1, true);
+    view.setUint32(24, targetRate, true);
+    view.setUint32(28, targetRate * 2, true);
+    view.setUint16(32, 2, true);
+    view.setUint16(34, 16, true);
+    writeStr(36, 'data');
+    view.setUint32(40, outLength * 2, true);
+
+    for (let i = 0; i < outLength; i += 1) {
+      const pos = i * ratio;
+      const idx = Math.floor(pos);
+      const frac = pos - idx;
+      const s0 = mono[Math.min(idx, srcLength - 1)] || 0;
+      const s1 = mono[Math.min(idx + 1, srcLength - 1)] || s0;
+      const sample = Math.max(-1, Math.min(1, s0 + (s1 - s0) * frac));
+      view.setInt16(44 + i * 2, sample < 0 ? sample * 0x8000 : sample * 0x7fff, true);
+    }
+
+    const wavBlob = new Blob([wavBuffer], { type: 'audio/wav' });
+    return await readFileAsDataUrl(wavBlob);
+  } catch {
+    return await readFileAsDataUrl(blob);
+  }
 }
 
 function readFileAsDataUrl(fileOrBlob) {
@@ -211,14 +279,14 @@ export default function ChatWindow({
     return () => {
       cleanupRecording();
       stopSpeechRecognition();
-      window.speechSynthesis?.cancel?.();
+      stopAiSpeech();
     };
   }, []);
 
   useEffect(() => {
     cleanupRecording();
     stopSpeechRecognition();
-    window.speechSynthesis?.cancel?.();
+    stopAiSpeech();
     setDraft('');
     setSendError('');
     setPendingMedia(null);
@@ -337,6 +405,9 @@ export default function ChatWindow({
             : pendingMedia.fileName
           : caption || (pendingMedia.type === 'audio' ? pendingMedia.defaultLabel || 'Voice note' : '');
 
+      if (isAi && autoSpeakAi) {
+        primeSpeechSynthesis();
+      }
       setSending(true);
       setSendError('');
       try {
@@ -360,6 +431,9 @@ export default function ChatWindow({
     const content = draft.trim();
     if (!content) return;
 
+    if (isAi && autoSpeakAi) {
+      primeSpeechSynthesis();
+    }
     setSending(true);
     setSendError('');
     try {
@@ -422,6 +496,9 @@ export default function ChatWindow({
 
     setSendError('');
     setGifPickerOpen(false);
+    if (isAi && autoSpeakAi) {
+      primeSpeechSynthesis();
+    }
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       const mimeType = pickSupportedAudioMimeType();
@@ -459,7 +536,7 @@ export default function ChatWindow({
         }
 
         try {
-          const dataUrl = await readFileAsDataUrl(blob);
+          const dataUrl = await blobToWavDataUrl(blob);
           const label = `Voice note (${formatRecordingTimer(Math.max(1, durationSec))})`;
 
           if (action === 'send') {
@@ -522,7 +599,10 @@ export default function ChatWindow({
       return;
     }
 
-    window.speechSynthesis?.cancel?.();
+    stopAiSpeech();
+    if (autoSpeakAi) {
+      primeSpeechSynthesis();
+    }
     const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!SpeechRec) {
       handleStartRecording();
@@ -564,7 +644,9 @@ export default function ChatWindow({
       stopSpeechRecognition();
       if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
         setSendError('Microphone permission denied. Please allow mic access or use Voice Note.');
-      } else if (event.error !== 'no-speech' && event.error !== 'aborted') {
+      } else if (event.error === 'no-speech') {
+        setSendError("Didn't hear any speech — tap Voice Chat and speak clearly, or use Voice Note.");
+      } else if (event.error !== 'aborted') {
         handleStartRecording();
       }
     };
@@ -853,7 +935,7 @@ export default function ChatWindow({
             <button
               type="button"
               onClick={() => {
-                if (autoSpeakAi) window.speechSynthesis?.cancel?.();
+                if (autoSpeakAi) stopAiSpeech();
                 setAutoSpeakAi((prev) => !prev);
               }}
               title={autoSpeakAi ? 'Auto-speak AI replies is ON' : 'Auto-speak AI replies is OFF'}

@@ -27,12 +27,59 @@ export function stripMarkdownForSpeech(text) {
     .replace(/\*([^*]+)\*/g, '$1')
     .replace(/^#{1,6}\s+/gm, '')
     .replace(/^[\s]*[-*•]\s+/gm, '')
+    .replace(/[\u{1F300}-\u{1FAFF}]/gu, '')
     .replace(/\s+/g, ' ')
     .trim();
 }
 
+export function primeSpeechSynthesis() {
+  if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+  try {
+    const u = new SpeechSynthesisUtterance(' ');
+    u.volume = 0;
+    u.rate = 2;
+    window.speechSynthesis.speak(u);
+  } catch {
+    // ignore
+  }
+}
+
+export function stopAiSpeech() {
+  if (typeof window === 'undefined') return;
+  try {
+    window.ChatWaveNativeTTS?.stop?.();
+  } catch {
+    // ignore
+  }
+  if ('speechSynthesis' in window) {
+    try {
+      window.speechSynthesis.cancel();
+    } catch {
+      // ignore
+    }
+  }
+}
+
+function splitSpeechChunks(text, maxLen = 180) {
+  const sentences = text.match(/[^.!?।\n]+[.!?।]?/g) || [text];
+  const chunks = [];
+  let current = '';
+  for (const s of sentences) {
+    const trimmed = s.trim();
+    if (!trimmed) continue;
+    if (current && current.length + 1 + trimmed.length > maxLen) {
+      chunks.push(current);
+      current = trimmed;
+    } else {
+      current = current ? `${current} ${trimmed}` : trimmed;
+    }
+  }
+  if (current) chunks.push(current);
+  return chunks.length > 0 ? chunks : [text];
+}
+
 export function speakAiText(text, preferredBcp47 = 'auto', callbacks = {}) {
-  if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
+  if (typeof window === 'undefined') {
     callbacks.onEnd?.();
     return false;
   }
@@ -42,22 +89,67 @@ export function speakAiText(text, preferredBcp47 = 'auto', callbacks = {}) {
     return false;
   }
 
-  window.speechSynthesis.cancel();
-  const utterance = new SpeechSynthesisUtterance(clean);
   const lang = detectSpeechLang(clean, preferredBcp47);
-  utterance.lang = lang;
-  utterance.rate = 1.02;
+
+  // Use native Android TTS bridge when running inside ChatWave-App APK
+  if (window.ChatWaveNativeTTS?.speak) {
+    try {
+      callbacks.onStart?.();
+      window.ChatWaveNativeTTS.speak(clean, lang);
+      return true;
+    } catch {
+      // Fall through to web speechSynthesis
+    }
+  }
+
+  if (!('speechSynthesis' in window)) {
+    callbacks.onEnd?.();
+    return false;
+  }
+
+  try {
+    window.speechSynthesis.cancel();
+    window.speechSynthesis.resume?.();
+  } catch {
+    // ignore
+  }
 
   const voices = window.speechSynthesis.getVoices?.() || [];
   const exactVoice =
     voices.find((v) => v.lang?.toLowerCase() === lang.toLowerCase()) ||
     voices.find((v) => v.lang?.toLowerCase().startsWith(lang.split('-')[0].toLowerCase()));
-  if (exactVoice) utterance.voice = exactVoice;
 
-  utterance.onend = () => callbacks.onEnd?.();
-  utterance.onerror = () => callbacks.onEnd?.();
-  callbacks.onStart?.();
-  window.speechSynthesis.speak(utterance);
+  const chunks = splitSpeechChunks(clean);
+  let idx = 0;
+  let started = false;
+
+  const speakNext = () => {
+    if (idx >= chunks.length) {
+      callbacks.onEnd?.();
+      return;
+    }
+    const utterance = new SpeechSynthesisUtterance(chunks[idx]);
+    utterance.lang = lang;
+    utterance.rate = 1.02;
+    if (exactVoice) utterance.voice = exactVoice;
+
+    utterance.onstart = () => {
+      if (!started) {
+        started = true;
+        callbacks.onStart?.();
+      }
+    };
+    utterance.onend = () => {
+      idx += 1;
+      speakNext();
+    };
+    utterance.onerror = () => {
+      callbacks.onEnd?.();
+    };
+    window.speechSynthesis.speak(utterance);
+  };
+
+  speakNext();
   return true;
 }
 
@@ -232,7 +324,7 @@ export default function AiMessageContent({
 
   const handleToggleSpeak = () => {
     if (speaking) {
-      window.speechSynthesis?.cancel?.();
+      stopAiSpeech();
       setSpeaking(false);
       return;
     }

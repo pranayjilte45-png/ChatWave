@@ -71,10 +71,13 @@ function parseDataUrl(dataUrl) {
   if (!dataUrl || typeof dataUrl !== 'string') return null;
   const match = dataUrl.match(/^data:([^;,]+)(?:;[^,]+)?,(.*)$/s);
   if (!match) return null;
-  return {
-    mimeType: match[1].toLowerCase().trim(),
-    data: match[2],
-  };
+  let mimeType = match[1].toLowerCase().trim();
+  if (mimeType === 'audio/wave' || mimeType === 'audio/x-wav') {
+    mimeType = 'audio/wav';
+  }
+  const data = (match[2] || '').trim();
+  if (!data || data.length < 32) return null;
+  return { mimeType, data };
 }
 
 function buildGeminiContents(historyRows, aiUserId) {
@@ -153,6 +156,13 @@ async function callGeminiStream(historyRows, aiUserId, { preferredLanguage, onCh
 
       if (!res.ok) {
         const errBody = await res.text().catch(() => '');
+        if (res.status === 400 && /media data|audio|unable to process input/i.test(errBody)) {
+          const mediaErr = new Error(
+            'Voice clip could not be processed — please refresh and record clearly for at least 1 second.'
+          );
+          mediaErr.noRetry = true;
+          throw mediaErr;
+        }
         throw new Error(`Gemini ${model} HTTP ${res.status}: ${errBody.slice(0, 150)}`);
       }
 
@@ -203,6 +213,7 @@ async function callGeminiStream(historyRows, aiUserId, { preferredLanguage, onCh
       return finalResult;
     } catch (err) {
       lastError = err;
+      if (err?.noRetry) break;
     } finally {
       clearTimeout(timer);
     }
