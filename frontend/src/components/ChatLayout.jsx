@@ -28,6 +28,7 @@ export default function ChatLayout() {
 
   const [onlineUserIds, setOnlineUserIds] = useState(() => new Set());
   const [aiTypingConvIds, setAiTypingConvIds] = useState(() => new Set());
+  const [aiStreamByConv, setAiStreamByConv] = useState({});
   const [aiErrorByConv, setAiErrorByConv] = useState({});
 
   // 1-to-1 WebRTC Call State
@@ -377,6 +378,15 @@ export default function ChatLayout() {
         markConversationRead(convId);
       }
 
+      if (!isCurrentUserSender) {
+        setAiStreamByConv((prev) => {
+          if (!prev[convId]) return prev;
+          const copy = { ...prev };
+          delete copy[convId];
+          return copy;
+        });
+      }
+
       setConversations((prev) => {
         const idx = prev.findIndex((c) => Number(c.id) === convId);
         if (idx === -1) {
@@ -475,13 +485,35 @@ export default function ChatLayout() {
           delete copy[convId];
           return copy;
         });
+      } else {
+        setAiStreamByConv((prev) => {
+          if (!prev[convId]) return prev;
+          const copy = { ...prev };
+          delete copy[convId];
+          return copy;
+        });
       }
     };
 
+    const handleAiStream = ({ conversationId, fullText }) => {
+      const convId = Number(conversationId);
+      setAiStreamByConv((prev) => ({
+        ...prev,
+        [convId]: fullText || '',
+      }));
+    };
+
     const handleAiError = ({ conversationId, message }) => {
+      const convId = Number(conversationId);
+      setAiStreamByConv((prev) => {
+        if (!prev[convId]) return prev;
+        const copy = { ...prev };
+        delete copy[convId];
+        return copy;
+      });
       setAiErrorByConv((prev) => ({
         ...prev,
-        [Number(conversationId)]: message || "Pranay's AI could not reply right now.",
+        [convId]: message || "Pranay's AI could not reply right now.",
       }));
     };
 
@@ -714,6 +746,7 @@ export default function ChatLayout() {
     socket.on('messages_read', handleMessagesRead);
     socket.on('conversation_cleared', handleConversationCleared);
     socket.on('ai_typing', handleAiTyping);
+    socket.on('ai_stream', handleAiStream);
     socket.on('ai_error', handleAiError);
     socket.on('call:incoming', handleCallIncoming);
     socket.on('call:answered', handleCallAnswered);
@@ -742,6 +775,7 @@ export default function ChatLayout() {
       socket.off('messages_read', handleMessagesRead);
       socket.off('conversation_cleared', handleConversationCleared);
       socket.off('ai_typing', handleAiTyping);
+      socket.off('ai_stream', handleAiStream);
       socket.off('ai_error', handleAiError);
       socket.off('call:incoming', handleCallIncoming);
       socket.off('call:answered', handleCallAnswered);
@@ -1203,6 +1237,9 @@ export default function ChatLayout() {
             isAiTyping={Boolean(
               activeConversationId && aiTypingConvIds.has(Number(activeConversationId))
             )}
+            aiStreamingText={
+              activeConversationId ? aiStreamByConv[Number(activeConversationId)] || '' : ''
+            }
             aiError={activeConversationId ? aiErrorByConv[Number(activeConversationId)] || '' : ''}
           />
         </div>

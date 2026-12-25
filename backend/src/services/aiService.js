@@ -5,7 +5,7 @@ import env from '../config/env.js';
 
 export const AI_BOT_EMAIL = 'ai@chatwave.bot';
 const AI_BOT_NAME = "Pranay's AI";
-const AI_BOT_ABOUT = 'Your 24/7 AI Assistant • Ask me anything!';
+const AI_BOT_ABOUT = 'Your 24/7 Voice & Text AI Assistant • Any Language!';
 
 let cachedAiUserId = null;
 
@@ -53,24 +53,89 @@ export async function ensureAiBotUser() {
   }
 }
 
-const SYSTEM_PROMPT =
-  "You are Pranay's AI, a friendly, concise, and helpful AI assistant built into the ChatWave messaging web app (designed by Pranay Jilte). Respond naturally in the language the user writes in (English, Hindi, or Hinglish). Keep answers clear, well-structured, and conversational.";
+function buildSystemPrompt(preferredLanguage) {
+  const langRule =
+    preferredLanguage && preferredLanguage !== 'auto'
+      ? `Always reply in **${preferredLanguage}** (unless the user explicitly asks to translate into another language).`
+      : 'Automatically detect the language of the user message or voice audio (English, Hindi, Hinglish, Marathi, Tamil, Telugu, Bengali, Spanish, Arabic, or any language) and reply naturally in that same language.';
 
-async function callGemini(historyMessages) {
-  const contents = historyMessages.map((m) => ({
-    role: m.role === 'assistant' ? 'model' : 'user',
-    parts: [{ text: m.content }],
-  }));
+  return [
+    "You are Pranay's AI, a fast, friendly, and intelligent voice + text assistant built into ChatWave (designed by Pranay Jilte).",
+    langRule,
+    'If the user sends a voice audio clip, listen carefully to what they say, understand their language/accent, and answer directly (or translate/convert if requested).',
+    'Format answers attractively and clearly using concise paragraphs, bold key points (**text**), clean bullet points, and fenced code blocks (```lang) when helpful. Avoid unnecessary fluff.',
+  ].join(' ');
+}
 
-  const models = ['gemini-flash-latest', 'gemini-flash-lite-latest'];
+function parseDataUrl(dataUrl) {
+  if (!dataUrl || typeof dataUrl !== 'string') return null;
+  const match = dataUrl.match(/^data:([^;,]+)(?:;[^,]+)?,(.*)$/s);
+  if (!match) return null;
+  return {
+    mimeType: match[1].toLowerCase().trim(),
+    data: match[2],
+  };
+}
+
+function buildGeminiContents(historyRows, aiUserId) {
+  const contents = [];
+  const lastIdx = historyRows.length - 1;
+
+  for (let i = 0; i < historyRows.length; i += 1) {
+    const m = historyRows[i];
+    const isAssistant = Number(m.sender_id) === Number(aiUserId);
+    const role = isAssistant ? 'model' : 'user';
+    const parts = [];
+    const text = String(m.content || '').trim();
+
+    // Attach binary inlineData only for the newest user media/voice message to keep context fast
+    if (!isAssistant && i === lastIdx && m.media_url) {
+      const parsed = parseDataUrl(m.media_url);
+      if (parsed && (m.message_type === 'audio' || m.message_type === 'image')) {
+        parts.push({ inlineData: { mimeType: parsed.mimeType, data: parsed.data } });
+      }
+    }
+
+    if (m.message_type === 'audio') {
+      parts.push({
+        text: text
+          ? `User sent a voice message (${text}). Listen to the attached voice audio and respond directly.`
+          : 'User sent a voice message. Listen to the attached voice audio and respond directly.',
+      });
+    } else if (m.message_type === 'image') {
+      parts.push({ text: text || 'User shared an image. Describe or respond to it.' });
+    } else if (m.message_type === 'gif') {
+      parts.push({ text: text ? `[Sent a GIF: ${text}]` : '[Sent an animated GIF]' });
+    } else if (m.message_type === 'video') {
+      parts.push({ text: text ? `[Sent a video: ${text}]` : '[Sent a video]' });
+    } else if (m.message_type === 'file') {
+      parts.push({ text: text ? `[Sent a file: ${text}]` : '[Sent a file]' });
+    } else if (text) {
+      parts.push({ text });
+    }
+
+    if (parts.length > 0) {
+      contents.push({ role, parts });
+    }
+  }
+
+  return contents;
+}
+
+async function callGeminiStream(historyRows, aiUserId, { preferredLanguage, onChunk }) {
+  const contents = buildGeminiContents(historyRows, aiUserId);
+  const systemPrompt = buildSystemPrompt(preferredLanguage);
+
+  // Ordered by measured latency: gemini-flash-lite-latest (~1.4s TTFT) first
+  const models = ['gemini-flash-lite-latest', 'gemini-3.5-flash-lite', 'gemini-flash-latest'];
   let lastError = null;
 
   for (const model of models) {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 20000);
+    const timer = setTimeout(() => controller.abort(), 18000);
     try {
       const res = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
+        `https://generativelanguage.googleapis.com/v1beta/models/${model}:streamGenerateContent?alt=sse`,
         {
           method: 'POST',
           headers: {
@@ -78,21 +143,64 @@ async function callGemini(historyMessages) {
             'x-goog-api-key': env.geminiApiKey,
           },
           body: JSON.stringify({
-            systemInstruction: { parts: [{ text: SYSTEM_PROMPT }] },
+            systemInstruction: { parts: [{ text: systemPrompt }] },
             contents,
-            generationConfig: { maxOutputTokens: 700, temperature: 0.7 },
+            generationConfig: { maxOutputTokens: 750, temperature: 0.7 },
           }),
           signal: controller.signal,
         }
       );
+
       if (!res.ok) {
         const errBody = await res.text().catch(() => '');
         throw new Error(`Gemini ${model} HTTP ${res.status}: ${errBody.slice(0, 150)}`);
       }
-      const data = await res.json();
-      const text = data?.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
-      if (!text) throw new Error(`Empty Gemini ${model} response`);
-      return text;
+
+      const reader = res.body?.getReader();
+      if (!reader) {
+        throw new Error(`Gemini ${model} stream body unavailable`);
+      }
+
+      const decoder = new TextDecoder('utf-8');
+      let buffer = '';
+      let fullText = '';
+
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+
+        let newlineIdx;
+        while ((newlineIdx = buffer.indexOf('\n')) !== -1) {
+          const line = buffer.slice(0, newlineIdx).trim();
+          buffer = buffer.slice(newlineIdx + 1);
+          if (!line.startsWith('data:')) continue;
+
+          const jsonStr = line.slice(5).trim();
+          if (!jsonStr || jsonStr === '[DONE]') continue;
+
+          try {
+            const payload = JSON.parse(jsonStr);
+            const parts = payload?.candidates?.[0]?.content?.parts || [];
+            let chunkText = '';
+            for (const p of parts) {
+              if (p?.text) chunkText += p.text;
+            }
+            if (chunkText) {
+              fullText += chunkText;
+              onChunk?.(chunkText, fullText);
+            }
+          } catch {
+            // Ignore partial/keepalive JSON lines
+          }
+        }
+      }
+
+      const finalResult = fullText.trim();
+      if (!finalResult) {
+        throw new Error(`Empty Gemini ${model} response`);
+      }
+      return finalResult;
     } catch (err) {
       lastError = err;
     } finally {
@@ -103,11 +211,11 @@ async function callGemini(historyMessages) {
   throw lastError || new Error('Gemini API request failed');
 }
 
-async function callOpenAiCompatible(endpoint, headers, model, historyMessages) {
-  const messages = [{ role: 'system', content: SYSTEM_PROMPT }, ...historyMessages];
+async function callOpenAiCompatible(endpoint, headers, model, historyMessages, preferredLanguage) {
+  const messages = [{ role: 'system', content: buildSystemPrompt(preferredLanguage) }, ...historyMessages];
 
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 25000);
+  const timer = setTimeout(() => controller.abort(), 20000);
   try {
     const res = await fetch(endpoint, {
       method: 'POST',
@@ -127,7 +235,13 @@ async function callOpenAiCompatible(endpoint, headers, model, historyMessages) {
   }
 }
 
-export async function generateAiReply(historyRows, aiUserId) {
+export async function generateAiReply(historyRows, aiUserId, options = {}) {
+  const { preferredLanguage = 'auto', onChunk } = options;
+
+  if (env.geminiApiKey) {
+    return callGeminiStream(historyRows, aiUserId, { preferredLanguage, onChunk });
+  }
+
   const historyMessages = historyRows
     .map((m) => {
       const isAssistant = Number(m.sender_id) === Number(aiUserId);
@@ -147,16 +261,25 @@ export async function generateAiReply(historyRows, aiUserId) {
     })
     .filter(Boolean);
 
-  if (env.geminiApiKey) {
-    return callGemini(historyMessages);
-  }
   if (env.openaiApiKey) {
-    return callOpenAiCompatible(
+    const reply = await callOpenAiCompatible(
       'https://api.openai.com/v1/chat/completions',
       { Authorization: `Bearer ${env.openaiApiKey}` },
       'gpt-4o-mini',
-      historyMessages
+      historyMessages,
+      preferredLanguage
     );
+    onChunk?.(reply, reply);
+    return reply;
   }
-  return callOpenAiCompatible('https://text.pollinations.ai/openai', {}, 'openai', historyMessages);
+
+  const fallback = await callOpenAiCompatible(
+    'https://text.pollinations.ai/openai',
+    {},
+    'openai',
+    historyMessages,
+    preferredLanguage
+  );
+  onChunk?.(fallback, fallback);
+  return fallback;
 }

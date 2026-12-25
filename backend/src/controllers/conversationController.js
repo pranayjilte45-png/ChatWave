@@ -706,29 +706,40 @@ export async function sendMessage(req, res, next) {
 
     const message = msgRows[0];
     const recipientIds = authCheck.memberIds.filter((id) => id !== Number(req.user.id));
+    const aiUserId =
+      !authCheck.isGroup && recipientIds.length === 1
+        ? await ensureAiBotUser().catch(() => null)
+        : null;
+    const isAiChat = Boolean(aiUserId && recipientIds[0] === aiUserId);
 
     const io = getIO();
     if (io) {
       io.to(`user:${req.user.id}`).emit('new_message', { message });
 
-      for (const recipientId of recipientIds) {
-        const recipientConversation = await fetchConversationByIdForUser(
-          conversationId,
-          recipientId
-        );
-        io.to(`user:${recipientId}`).emit('new_message', {
-          message,
-          conversation: recipientConversation,
-        });
+      if (!isAiChat) {
+        for (const recipientId of recipientIds) {
+          const recipientConversation = await fetchConversationByIdForUser(
+            conversationId,
+            recipientId
+          );
+          io.to(`user:${recipientId}`).emit('new_message', {
+            message,
+            conversation: recipientConversation,
+          });
+        }
       }
     }
 
-    // Trigger real-time AI reply asynchronously if this 1-to-1 chat is with ChatWave AI
-    if (!authCheck.isGroup && recipientIds.length === 1) {
-      const aiUserId = await ensureAiBotUser().catch(() => null);
-      if (aiUserId && recipientIds[0] === aiUserId) {
-        processAiReplyAsync(conversationId, Number(req.user.id), aiUserId, insertResult.insertId);
-      }
+    // Trigger real-time streaming AI reply asynchronously if this 1-to-1 chat is with Pranay's AI
+    if (isAiChat) {
+      const preferredLanguage = String(req.body?.ai_language || 'auto').trim().slice(0, 60);
+      processAiReplyAsync(
+        conversationId,
+        Number(req.user.id),
+        aiUserId,
+        insertResult.insertId,
+        preferredLanguage
+      );
     }
 
     return res.status(201).json({ message });
@@ -737,72 +748,101 @@ export async function sendMessage(req, res, next) {
   }
 }
 
-async function processAiReplyAsync(conversationId, humanUserId, aiUserId, triggerMessageId) {
+async function processAiReplyAsync(
+  conversationId,
+  humanUserId,
+  aiUserId,
+  triggerMessageId,
+  preferredLanguage = 'auto'
+) {
   const io = getIO();
+  const convId = Number(conversationId);
   try {
-    // Mark human message as read by AI right away
-    await pool.execute(
-      `UPDATE messages SET status = 'read', read_at = CURRENT_TIMESTAMP WHERE id = ? AND status = 'sent'`,
-      [triggerMessageId]
-    );
     if (io) {
       io.to(`user:${humanUserId}`).emit('messages_read', {
-        conversationId: Number(conversationId),
+        conversationId: convId,
         readerId: aiUserId,
         messageIds: [triggerMessageId],
       });
       io.to(`user:${humanUserId}`).emit('ai_typing', {
-        conversationId: Number(conversationId),
+        conversationId: convId,
         isTyping: true,
       });
     }
 
-    const [recentRows] = await pool.execute(
-      `SELECT sender_id, content, message_type
-       FROM messages
-       WHERE conversation_id = ?
-       ORDER BY id DESC
-       LIMIT 12`,
-      [conversationId]
-    );
+    const [, [recentRows]] = await Promise.all([
+      pool.execute(
+        `UPDATE messages SET status = 'read', read_at = CURRENT_TIMESTAMP WHERE id = ? AND status = 'sent'`,
+        [triggerMessageId]
+      ),
+      pool.execute(
+        `SELECT id, sender_id, content, message_type,
+                CASE WHEN id = ? THEN media_url ELSE NULL END AS media_url
+         FROM messages
+         WHERE conversation_id = ?
+         ORDER BY id DESC
+         LIMIT 8`,
+        [triggerMessageId, convId]
+      ),
+    ]);
     const historyRows = [...recentRows].reverse();
 
-    const aiReplyText = await generateAiReply(historyRows, aiUserId);
+    let lastEmitAt = 0;
+    const aiReplyText = await generateAiReply(historyRows, aiUserId, {
+      preferredLanguage,
+      onChunk: (_chunk, fullText) => {
+        if (!io) return;
+        const now = Date.now();
+        if (now - lastEmitAt >= 45 || fullText.length <= 24) {
+          lastEmitAt = now;
+          io.to(`user:${humanUserId}`).emit('ai_stream', {
+            conversationId: convId,
+            fullText,
+          });
+        }
+      },
+    });
+
+    if (io) {
+      io.to(`user:${humanUserId}`).emit('ai_stream', {
+        conversationId: convId,
+        fullText: aiReplyText,
+      });
+    }
 
     const [aiInsert] = await pool.execute(
       `INSERT INTO messages (conversation_id, sender_id, content, message_type, status)
        VALUES (?, ?, ?, 'text', 'sent')`,
-      [conversationId, aiUserId, aiReplyText]
+      [convId, aiUserId, aiReplyText]
     );
 
-    await pool.execute('UPDATE conversations SET updated_at = CURRENT_TIMESTAMP WHERE id = ?', [
-      conversationId,
+    const [, [aiMsgRows]] = await Promise.all([
+      pool.execute('UPDATE conversations SET updated_at = CURRENT_TIMESTAMP WHERE id = ?', [convId]),
+      pool.execute(
+        `SELECT
+           m.id,
+           m.conversation_id,
+           m.sender_id,
+           u.name AS sender_name,
+           u.avatar_url AS sender_avatar_url,
+           m.content,
+           m.message_type,
+           m.media_url,
+           m.status,
+           m.read_at,
+           m.created_at
+         FROM messages m
+         INNER JOIN users u ON u.id = m.sender_id
+         WHERE m.id = ?
+         LIMIT 1`,
+        [aiInsert.insertId]
+      ),
     ]);
 
-    const [aiMsgRows] = await pool.execute(
-      `SELECT
-         m.id,
-         m.conversation_id,
-         m.sender_id,
-         u.name AS sender_name,
-         u.avatar_url AS sender_avatar_url,
-         m.content,
-         m.message_type,
-         m.media_url,
-         m.status,
-         m.read_at,
-         m.created_at
-       FROM messages m
-       INNER JOIN users u ON u.id = m.sender_id
-       WHERE m.id = ?
-       LIMIT 1`,
-      [aiInsert.insertId]
-    );
-
     if (io && aiMsgRows.length > 0) {
-      const aiConversation = await fetchConversationByIdForUser(conversationId, humanUserId);
+      const aiConversation = await fetchConversationByIdForUser(convId, humanUserId);
       io.to(`user:${humanUserId}`).emit('ai_typing', {
-        conversationId: Number(conversationId),
+        conversationId: convId,
         isTyping: false,
       });
       io.to(`user:${humanUserId}`).emit('new_message', {
@@ -814,11 +854,11 @@ async function processAiReplyAsync(conversationId, humanUserId, aiUserId, trigge
     console.error('AI reply generation error:', error.message);
     if (io) {
       io.to(`user:${humanUserId}`).emit('ai_typing', {
-        conversationId: Number(conversationId),
+        conversationId: convId,
         isTyping: false,
       });
       io.to(`user:${humanUserId}`).emit('ai_error', {
-        conversationId: Number(conversationId),
+        conversationId: convId,
         message: "Pranay's AI could not reply right now. Please try again.",
       });
     }
